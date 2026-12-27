@@ -31,7 +31,7 @@ try {
   app.pageCommands = [
     ["drawings", "ctrl+b", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
     ["share", "", "Share", "File"], ["me", "", "Change your name", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
-    ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["help", "?", "Help and shortcuts", "View"],
+    ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["comments", "shift+c", "Show comments", "View"], ["help", "?", "Help and shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
   start(app.tool);
 } catch (error) { broken(error); }
@@ -90,6 +90,7 @@ async function start(tool) {
     if (news & 32) app.live.showPeople();
     if (news & 4) refresh();
     if (news & 16) { keepSoon(); app.live.changed(); }
+    if (news & 3) app.live.comments.place();
     app.live.say();
     measure();
     if (news & 8) app.wake();
@@ -97,6 +98,7 @@ async function start(tool) {
   function refresh() {
     app.panel = tool.panel();
     app.ui.show(app.panel);
+    app.live.comments.step(app.panel.on);
     if (app.panel.full && !app.told) { app.told = true; app.ui.note("This drawing is full. Start a new one for more."); }
     remember();
   }
@@ -143,6 +145,9 @@ async function start(tool) {
     if (ask === 7) app.ui.ask({ title: "Link", text: "Leave empty to remove it.", value: tool.note(), yes: "Save" }).then((link) => { if (link !== null) { tool.setNote(link, false); app.wake(); } });
     if (ask === 9) app.ui.note("Only the colours of this theme are different, and you keep yours.", 8000, { label: "Change the colours", run: () => { if (app.panel.on.includes("theme-keep")) app.act("theme-keep"); app.act(command); } });
     if (ask === 8) app.files.copy().then((done) => { if (done) app.act("delete"); });
+    if (ask === 10) app.live.comments.begin();
+    if (ask === 11) app.live.comments.none();
+    if (command === "comment" && !ask && matchMedia("(pointer: coarse)").matches) app.ui.note("Tap where the comment belongs");
     app.wake();
   }
   function openLink(link) {
@@ -155,7 +160,7 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, me: app.live.renameMe, agent: app.live.openAgent, library: app.files.toggleLibrary, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, me: app.live.renameMe, agent: app.live.openAgent, library: app.files.toggleLibrary, comments: app.live.comments.openList, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
   app.ui = buildUi(app);
   app.files = buildFiles(app);

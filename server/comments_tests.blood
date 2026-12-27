@@ -1,0 +1,183 @@
+namespace server
+
+const ADA: str = "adaadaadaadaadaadaadaadaadaadaad"
+const BEN: str = "benbenbenbenbenbenbenbenbenbenbe"
+
+/// Sends one remark as somebody. `more` is the rest of the JSON.
+priv fn remark(secret: str, key: str, act: str, more: str) -> bl.Resp needs { bl.Web } {
+    ask("POST", "/api/board/comments", secret, "{\"act\":\"$act\",\"key\":\"$key\"$more}")
+}
+
+/// All comments as somebody sees them.
+priv fn talk_for(secret: str, key: str) -> str needs { bl.Web } {
+    bl.Web.respond(bl.Req.get("/api/board/comments").with_header("authorization", "Bearer $secret").with_header("x-comment-key", key)).body.clone()
+}
+
+test "people comment, answer, resolve and delete their own" {
+    provide { Bench } {
+        let links = Links { edit: "", view: "" }
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            links = begin_board()?
+            let own = links.edit.clone()
+            let empty = talk_for(links.view, ADA)
+            assert empty.contains("\"n\":0") && empty.contains("\"threads\":[]")
+            let made = remark(own, ADA, "add", ",\"name\":\" Ada\\n\",\"text\":\" Is this <b>right</b>?\\r\\nI\\u0007 think so \",\"shape\":\"s7\",\"across\":0.25,\"down\":0.5,\"x\":1,\"y\":2")
+            assert made.status == 200 && made.body.contains("\"n\":1") && made.body.contains("\"shape\":7") && made.body.contains("\"name\":\"Ada\"")
+            // It stays text, without signs that nobody sees.
+            assert made.body.contains("Is this <b>right</b>?\\nI  think so\"")
+            assert remark(own, BEN, "reply", ",\"thread\":1,\"text\":\"Yes\"").body.contains("\"n\":2")
+            assert remark(own, BEN, "resolve", ",\"thread\":1").body.contains("\"done\":true")
+            assert remark(own, ADA, "reopen", ",\"thread\":1").body.contains("\"done\":false")
+            // A key is what counts, and never a name or what others get to see of it.
+            let seen = talk_for(links.view, BEN)
+            assert !seen.contains(ADA) && !seen.contains(BEN)
+            assert remark(own, BEN, "delete", ",\"name\":\"Ada\",\"thread\":1,\"comment\":1").status == 403
+            let by = writer_of(ADA, "x")
+            assert by.len() == 24 && by != writer_of(ADA, "y") && remark(own, "${by}00000000", "delete", ",\"thread\":1,\"comment\":1").status == 403
+        }
+        // Also after a restart.
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let own = links.edit.clone()
+            assert talk_for(own, ADA).contains("\"text\":\"Yes\"")
+            // The answer stays, and nothing of what was deleted.
+            let first = remark(own, ADA, "delete", ",\"thread\":1,\"comment\":1")
+            assert first.status == 200 && !first.body.contains("right") && !talk_for(own, ADA).contains("Ada") && talk_for(own, ADA).contains("Yes")
+            for entry in std.sys.Fs.list("data/boards")? { assert !std.sys.Fs.read_text("data/boards/${entry.name}/comments")?.contains("right") }
+            assert remark(own, BEN, "delete", ",\"thread\":1,\"comment\":2").body.contains("\"over\":1")
+            assert talk_for(own, ADA).contains("\"threads\":[]")
+            let late = remark(own, ADA, "reply", ",\"thread\":1,\"text\":\"Too late\"")
+            assert late.status == 409 && late.body.contains("not there any more")
+        }
+    }
+}
+
+test "whoever may only look reads comments and changes none" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let a = begin_board()?
+            assert remark(a.edit, ADA, "add", ",\"text\":\"Hello\"").status == 200
+            for act in ["add", "reply", "resolve", "reopen", "delete"] { assert remark(a.view, ADA, act, ",\"text\":\"x\",\"thread\":1,\"comment\":1").status == 403 }
+            assert talk_for(a.view, ADA).contains("Hello") && ask("GET", "/api/board/comments", "nobody", "").status == 404
+            // New links keep them, and the old ones do not open them.
+            let fresh = std.json.decode<LinksText>(ask("POST", "/api/board/links", a.edit, "").body)?
+            assert talk_for(fresh.view, ADA).contains("Hello") && ask("GET", "/api/board/comments", a.edit, "").status == 404
+            // They go with the board.
+            assert ask("DELETE", "/api/board", fresh.edit, "").status == 204 && std.sys.Fs.list("data/boards")?.len() == 0
+        }
+    }
+}
+
+test "a comment stays where its shape was, whoever takes the shape away" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let a = begin_board()?
+            assert ask("POST", "/api/board/changes", a.edit, put_text("${box_text(7, 10)},${box_text(8, 100)}")).status == 200
+            let board = ask("GET", "/api/board", a.view, "").body
+            for id in ["s7", "s8"] { assert remark(a.edit, ADA, "add", ",\"text\":\"About $id\",\"shape\":\"$id\",\"across\":0.5,\"down\":0.5,\"x\":1,\"y\":2").status == 200 }
+            // Neither the board, nor what agents and files get of it, has any of that.
+            assert ask("GET", "/api/board", a.view, "").body == board
+            let own = "/mcp/${a.edit}"
+            assert !use_tool(own, "read_board", "{}")?.contains("About")
+            for kind in ["svg", "blooddraw"] {
+                let file = bl.Web.respond(bl.Req.get("/b/${a.view}/drawing.$kind"))
+                assert file.status == 200 && !file.body.contains("About")
+            }
+            // The page moves one and takes it away, and an agent takes the other.
+            assert ask("POST", "/api/board/changes", a.edit, put_text(box_text(7, 200))).status == 200
+            assert ask("POST", "/api/board/changes", a.edit, "{\"by\":3,\"batch\":2,\"put\":[],\"gone\":[\"s7\"]}").status == 200
+            assert talk_for(a.view, ADA).contains("\"shape\":7,\"across\":0.5,\"down\":0.5,\"x\":215.0,\"y\":15.0")
+            assert !use_tool(own, "draw", "{\"remove\":[\"s8\"]}")?.starts_with("!")
+            let all = talk_for(a.view, ADA)
+            assert all.contains("\"shape\":8,\"across\":0.5,\"down\":0.5,\"x\":115.0,\"y\":15.0") && all.contains("About s7") && all.contains("About s8")
+        }
+    }
+}
+
+test "odd remarks are refused, and spoil nothing" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let a = begin_board()?
+            assert remark(a.edit, ADA, "add", ",\"text\":\"First\"").status == 200
+            for text in odd_texts() { assert ask("POST", "/api/board/comments", a.edit, text).status == 400 }
+            for text in [many("[", 30_000), many("{\"act\":", 5_000)] { assert ask("POST", "/api/board/comments", a.edit, text).status == 400 }
+            for key in ["", "short", "../../../../../../../../etc/passwd", "${ADA}a"] { assert remark(a.edit, key, "add", ",\"text\":\"x\"").status == 400 }
+            for text in ["", " \\n\\t ", "\\u0000"] { assert remark(a.edit, ADA, "add", ",\"text\":\"$text\"").status == 400 }
+            assert remark(a.edit, ADA, "other", ",\"thread\":1").status == 400 && remark(a.edit, ADA, "resolve", ",\"thread\":4294967295").status == 409
+            assert remark(a.edit, ADA, "delete", ",\"thread\":1,\"comment\":9").status == 409
+            assert remark(a.edit, ADA, "add", ",\"text\":\"${many("x", 3001)}\"").body.contains("too long")
+            assert ask("POST", "/api/board/comments", a.edit, many("x", 50_000)).status == 413
+            assert bl.Web.respond(bl.Req.post("/api/board/comments", "{}").with_header("authorization", "Bearer ${a.edit}")).status == 415
+            assert talk_for(a.view, ADA).contains("\"n\":1,")
+            // Places from nowhere become places on the board.
+            for value in ["1e999", "-1e308", "1e12", "-0", "1e-308"] {
+                let r = remark(a.edit, ADA, "add", ",\"text\":\"x\",\"shape\":\"s4294967296\",\"across\":$value,\"down\":$value,\"x\":$value,\"y\":$value,\"evil\":[{}]").status
+                assert r == 200 || r == 400
+            }
+            let whole = talk_for(a.view, ADA)
+            assert std.json.Doc.parse(whole)?.root().get("threads").is_some() && !whole.contains("e30") && !whole.contains("evil") && !whole.contains("inf")
+            assert remark(a.edit, ADA, "add", ",\"text\":\"Still here\",\"name\":\"${many("n", 500)}\"").body.contains("\"name\":\"${many("n", 40)}\"")
+        }
+    }
+}
+
+test "a file of comments that cannot be read is not written over, and the board goes on" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            let a = begin_board()?
+            assert ask("POST", "/api/board/changes", a.edit, put_text(box_text(7, 10))).status == 200
+            let path = "data/boards/${std.sys.Fs.list("data/boards")?[0].name}/comments"
+            std.sys.write_text(path, "{\"n\":1,\"thr")?
+            assert remark(a.edit, ADA, "add", ",\"text\":\"x\"").status == 500 && std.sys.Fs.read_text(path)? == "{\"n\":1,\"thr"
+            assert ask("POST", "/api/board/changes", a.edit, "{\"put\":[],\"gone\":[\"s7\"]}").status == 200
+        }
+    }
+}
+
+test "there are only so many comments, and then there can still be fewer" {
+    let t = no_talk()
+    let add = Remark { act: "add", key: ADA, name: "", text: "x", thread: 0, comment: 0, shape: "", across: 0.5, down: 0.5, x: 0.0, y: 0.0 }
+    for _ in 0..MOST_THREADS { assert t.take("b", add, 5)?.no == "" }
+    assert t.take("b", add, 5)?.no.contains("the most for one") && t.threads.len() == MOST_THREADS
+    let reply = Remark { act: "reply", thread: 1, ..add.clone() }
+    for _ in 1..MOST_SAID { assert t.take("b", reply, 5)?.no == "" }
+    assert t.take("b", reply, 5)?.no.contains("as many replies as fit")
+    assert t.take("b", Remark { act: "delete", thread: 2, comment: 2, ..add.clone() }, 5)?.news.contains("\"over\":2")
+    assert t.take("b", add, 5)?.no == ""
+}
+
+test "the comments of one board take only so much of the disk" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("data/boards/b")?
+        let t = no_talk()
+        let long = Remark { act: "add", key: ADA, name: "", text: many("x", LONG_COMMENT), thread: 0, comment: 0, shape: "", across: 0.5, down: 0.5, x: 0.0, y: 0.0 }
+        let n: u64 = 0
+        while n < MOST_THREADS {
+            assert t.take("b", long, 5)?.no == ""
+            if write_talk("data", "b", t, true)?.is_none() { break }
+            n += 1
+        }
+        assert n > 80 && n < 100 && std.sys.Fs.read_text("data/boards/b/comments")?.len() <= MOST_TALK
+        // Resolving and deleting go on.
+        assert write_talk("data", "b", t, false)?.is_some()
+    }
+}
+
+test "who writes too many comments is told so" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+            let a = begin_board()?
+            for _ in 0..120 { assert remark(a.edit, ADA, "add", ",\"text\":\"x\"").status == 200 }
+            let r = remark(a.edit, ADA, "add", ",\"text\":\"x\"")
+            assert r.status == 429 && r.body.contains("Many comments") && r.header("retry-after").is_some()
+        }
+    }
+}
+
+test "agents are not told of comments" {
+    provide { Bench } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+            assert !bl.Web.respond(bl.Req.get("/agents.md")).body.contains("omment")
+            assert !rpc_ask("/mcp", "tools/list", "{}").body.contains("omment")
+        }
+    }
+}

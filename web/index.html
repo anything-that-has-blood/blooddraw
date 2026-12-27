@@ -31,6 +31,7 @@
 <main id="board" aria-label="Drawing">
   <canvas id="scene"></canvas>
   <canvas id="over"></canvas>
+  <div id="pins"></div>
   <textarea id="words" hidden aria-label="Text" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
 </main>
 
@@ -55,6 +56,7 @@
   <div class="group" id="share">
     <div id="people" role="group" aria-label="Also here" hidden></div>
     <button id="me" data-page="me" hidden><span class="face"></span><span class="called"></span></button>
+    <button class="icon wide-only" data-page="comments" data-show="comments" title="Comments" aria-pressed="false" id="comments-button" hidden><i data-icon="message-circle"></i><span id="comments-count" hidden></span></button>
     <button class="icon wide-only" data-page="library" title="Library" aria-pressed="false" id="library-button"><i data-icon="library"></i></button>
     <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
     <button class="icon wide-only" data-page="agent" title="Connect an AI agent"><i data-icon="bot"></i></button>
@@ -103,6 +105,20 @@
   <footer><button class="quiet" id="library-load">Load file</button><button class="quiet" id="library-save">Save file</button></footer>
 </aside>
 
+<aside id="comments" class="chrome" aria-label="Comments" hidden>
+  <header><h2>Comments</h2><button class="icon" data-page="comments" title="Close"><i data-icon="x"></i></button></header>
+  <p id="comments-empty"></p>
+  <div id="comments-list"></div>
+  <label><input type="checkbox" id="comments-done"><span id="comments-done-text">Show resolved</span></label>
+  <button class="line" data-do="comment" data-show="comment" title="Add comment"><i data-icon="plus"></i>Add comment</button>
+</aside>
+
+<section id="comment" class="chrome" role="dialog" aria-labelledby="comment-title" hidden>
+  <header><h2 id="comment-title"></h2><button class="icon" id="comment-settle"><i data-icon="check"></i></button><button class="icon" id="comment-close" title="Close"><i data-icon="x"></i></button></header>
+  <ul id="comment-list"></ul>
+  <form id="comment-form"><textarea id="comment-text" rows="2"></textarea><button class="main" id="comment-send"></button></form>
+</section>
+
 <form id="find" class="chrome" role="search" hidden>
   <i data-icon="search"></i><input id="find-text" type="search" placeholder="Find text" aria-label="Find text" autocomplete="off">
   <span id="find-count"></span>
@@ -148,9 +164,9 @@
     <div class="row"><input id="share-name" maxlength="40" placeholder="Guest" autocomplete="nickname"></div>
     <ul id="share-more">
       <li><span><b>AI agent</b><small>Lets an agent such as Claude see this board and draw on it.</small></span><button class="line" data-page="agent">Connect an agent</button></li>
-      <li><span><b>Private copy</b><small>Opens a copy that only you see. The board stays as it is.</small></span><button class="line" id="share-copy">Make a copy</button></li>
+      <li><span><b>Private copy</b><small>Opens a copy that only you see, without the comments. The board stays as it is.</small></span><button class="line" id="share-copy">Make a copy</button></li>
       <li class="owner"><span><b>New links</b><small>The links you gave out stop working.</small></span><button class="line" id="share-reset">Make new links</button></li>
-      <li class="owner"><span><b>Stop sharing</b><small>Deletes the board from the server. You keep the drawing.</small></span><button class="danger" id="share-end">Stop sharing</button></li>
+      <li class="owner"><span><b>Stop sharing</b><small>Deletes the board and its comments from the server. You keep the drawing.</small></span><button class="danger" id="share-end">Stop sharing</button></li>
     </ul>
     <div id="share-sure" hidden>
       <p id="share-sure-text"></p>
@@ -203,6 +219,12 @@
         <p>You see the name and the pointer of everyone who has the board open, and what they draw while they draw it. Click a face at the top to go where that person is. The one with your own name is beside them: click it to change the name.</p>
         <p>The address of a shared board is the link that you opened it with, so whoever gets it from you can do the same as you.</p>
         <button class="line" data-page="share"><i data-icon="share-2"></i>Share</button>
+      </section>
+      <section>
+        <h3>Comment on a board</h3>
+        <p>On a shared board, choose Comment and click a shape or an empty place. The comment moves with its shape. Click its pin to read it, to reply, or to mark it as resolved.</p>
+        <p>Whoever has the link for editing can comment. With the link for viewing, comments can only be read. You can delete your own, in the browser that you wrote them with. Names are not checked.</p>
+        <p>Comments are not part of files and exported images.</p>
       </section>
       <section>
         <h3>Draw with an AI agent</h3>

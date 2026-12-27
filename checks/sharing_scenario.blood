@@ -100,7 +100,7 @@ priv fn alike(mut a: Page, mut b: Page, name: str) needs { Web, std.sys.Stdio } 
 }
 
 /// Shares what is open, and gives the links for editing and for viewing.
-fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
+pub fn Page.share(mut p: Page) -> (str, str) needs { Web, std.sys.Stdio } fails { Broken } {
     p.press("[data-page=share]")?
     p.press("#share-begin")?
     p.until("links are there", "document.getElementById('share-view').value!==''")?
@@ -292,7 +292,7 @@ priv fn two(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
 }
 
 /// Uses a tool of the server as an agent does, with the link of the board.
-priv fn Page.tool(mut p: Page, name: str, args: str) -> str needs { Web } fails { Broken } {
+pub fn Page.tool(mut p: Page, name: str, args: str) -> str needs { Web } fails { Broken } {
     let body = "{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'$name',arguments:$args}}"
     p.line.ask("fetch(location.href.replace('/b/','/mcp/'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify($body)}).then(r=>r.json()).then(r=>{const c=r.result.content[0];return (r.result.isError?'!':'')+(c.text||c.data)})")?
 }

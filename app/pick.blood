@@ -2,7 +2,7 @@
 namespace blooddraw
 
 /// How far `p` is from the line of a shape, and whether it is within it.
-priv fn World.probe(w: World, s: Shape, x: f64, y: f64) -> (f64, bool) {
+pub fn World.probe(w: World, s: Shape, x: f64, y: f64) -> (f64, bool) {
     let q = turned(x, y, s.x + s.w * 0.5, s.y + s.h * 0.5, -s.angle)
     let p = pt(q.0 - s.x - s.w * 0.5, q.1 - s.y - s.h * 0.5)
     let line = flat(w.track(s))

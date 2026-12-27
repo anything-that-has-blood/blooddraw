@@ -24,6 +24,16 @@ The first time you open a shared board, it asks for your name. Everyone who has 
 
 <img src="docs/together.png" alt="The plan as a shared board. Sam sees Maya draw a new bed, and the pointers of Tom and of the agent Claude are there with their names.">
 
+### Comments
+
+Press `C`, then click on a shape or an empty place, and write. A pin shows where the comment belongs. It moves with its shape, and stays where it was when the shape is deleted. Click a pin to read, reply, or mark the comment as resolved. `Shift+C` lists all comments, also the resolved ones.
+
+- Comments are only for shared boards. Whoever has the link to edit can write, resolve and reopen. With the link to only view, one can read them.
+- There are no accounts, so a name proves nothing. You can delete what you wrote, in the browser that you wrote it in: a private key there shows that it is yours.
+- They are not part of the drawing: files, PNG and SVG exports and copies do not have them. They are deleted with the board when sharing stops.
+- They are for people. Agents and the command line do not see them, and what those change on a board leaves the comments in place.
+- A board can have 200 comments, each with up to 50 texts of 1000 letters, and 300 KB in all.
+
 ## Agents
 
 An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.

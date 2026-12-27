@@ -4,6 +4,7 @@
 // A board is opened by its link, /b/ and a secret. It stays in the address while the board is open, so that it can be
 // opened again, kept as a bookmark and gone back to. The server's log leaves it out.
 import { el, icon } from "./ui.js";
+import { buildComments } from "./comments.js";
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,8 +33,8 @@ export function buildLive(app) {
   // The board that is open: its drawing `c`, whether it may be changed, the last message it knows, and what waits.
   let now = null;
 
-  async function ask(secret, method, path, { body, type, signal } = {}) {
-    const headers = { authorization: `Bearer ${secret}`, ...(type && { "content-type": type }) };
+  async function ask(secret, method, path, { body, type, signal, comments } = {}) {
+    const headers = { authorization: `Bearer ${secret}`, ...(comments && { "x-comment-key": comments }), ...(type && { "content-type": type }) };
     const answer = await fetch(`/api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
     if (!answer.ok) throw await refusal(answer);
     return answer;
@@ -60,6 +61,15 @@ export function buildLive(app) {
   async function renameMe() {
     const text = await ui.ask({ title: "Your name", text: "Others on a shared board see it at your pointer. Leave it empty to be a guest.", value: name ?? "", yes: "Save" });
     if (text !== null) call(text);
+  }
+  /// What to put beside a comment. Whoever began the board was never asked for a name. Gives null when it is called off.
+  async function whoAmI() {
+    if (name === null) {
+      const text = await ui.ask({ title: "Your name", text: "Others see it beside your comments and at your pointer. Leave it empty to be a guest.", value: "", yes: "Send" });
+      if (text === null) return null;
+      call(text);
+    }
+    return name;
   }
   /// Tells the others what is new, when it is time for that.
   function say() {
@@ -127,7 +137,7 @@ export function buildLive(app) {
 
   // ── The connection ──
   function join(c, first) {
-    leave(now?.moved);
+    leave(now?.moved, now?.c === c);
     now = { c, first, fresh: first !== undefined, joined: false, edit: false, ready: false, seq: -1, inbox: [], sent: new Set(), tries: 0, since: 0, me: me = newKey() };
     introduce();
     keepUp(now);
@@ -135,11 +145,12 @@ export function buildLive(app) {
     app.state();
   }
   /// With `gone`, the server knows nothing of the board any more, so nobody is told.
-  function leave(gone) {
+  function leave(gone, staying) {
     const b = now;
     now = null;
     showMe();
     if (!gone) bye(b);
+    if (!staying) comments.leave();
     if (b) { b.line?.abort(); clearTimeout(b.later); clearTimeout(b.soon); b.wake?.(); }
   }
   /// Stays connected until the board is left.
@@ -201,6 +212,7 @@ export function buildLive(app) {
       tool.greet();
       b.inbox.unshift({ seq: whole.seq, name: whole.name, text, all: true, forget });
     }
+    if (!own) comments.load(b.c, b.edit);
     drain(b);
     await heard;
   }
@@ -220,6 +232,7 @@ export function buildLive(app) {
           const lines = text.slice(0, end).split("\n"), of = (key) => lines.find((l) => l.startsWith(`${key}: `))?.slice(key.length + 2);
           if (of("event") === "over") { if (!b.moving) over(b); return; }
           if (of("event") === "here") { if (b.joined) hear(of("data")); continue; }
+          if (of("event") === "comments") { comments.hear(of("data")); continue; }
           if (of("event") !== "change") continue;
           const data = of("data"), { seq, name } = JSON.parse(data);
           b.inbox.push({ seq, name, text: data });
@@ -386,6 +399,7 @@ export function buildLive(app) {
   // ── The dialog ──
   const linkTo = (secret) => location.origin + pathOf(secret);
   const failed = (e) => e.why ? ui.note(e.why, 15000) : ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
+  const comments = buildComments(app, { ask, whoAmI, failed: (e) => (e.status === 403 ? ui.note("You cannot change this comment") : failed(e)) });
   /// Does something that takes a moment, and says so on the button.
   const guard = (busy, work) => async (e) => {
     const button = e.currentTarget, was = button.textContent;
@@ -489,7 +503,7 @@ export function buildLive(app) {
     await app.keepNow();
     ui.note("New links made");
   }));
-  $("share-end").addEventListener("click", () => sure("The board is deleted from the server, and its links stop working. This drawing stays on your device.", "Stop sharing", async () => {
+  $("share-end").addEventListener("click", () => sure("The board and its comments are deleted from the server, and its links stop working. This drawing stays on your device.", "Stop sharing", async () => {
     const b = now;
     // Pictures that others put in are only there until now.
     for (const name of nameOf(tool.save(false, "{}"))) await app.files.imageFile(name);
@@ -554,5 +568,5 @@ export function buildLive(app) {
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { say, showPeople, renameMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
+  return { comments, say, showPeople, renameMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
 }

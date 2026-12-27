@@ -11,6 +11,9 @@ pub const ASK_IMAGE: u32 = 6
 pub const ASK_EDIT_LINK: u32 = 7
 pub const ASK_CUT: u32 = 8
 pub const ASK_COLOURS: u32 = 9
+pub const ASK_COMMENT: u32 = 10
+/// Somebody wants to comment where there are no comments.
+pub const ASK_NO_COMMENTS: u32 = 11
 
 /// A command, the keys that call it, and what it is called in lists. An empty name keeps it out of them.
 pub struct Command {
@@ -40,6 +43,7 @@ pub fn commands() -> Vec<Command> {
         cmd("laser", "k", "Laser pointer", "Tools")
         cmd("lasso", "", "Lasso selection", "Tools")
         cmd("picker", "i", "Pick colour", "Tools")
+        cmd("comment", "c", "Comment", "Tools")
         cmd("keep", "q", "Keep tool selected", "Tools")
 
         cmd("undo", "ctrl+z", "Undo", "Edit")
@@ -200,16 +204,20 @@ pub fn World.act(mut w: World, full: str) {
 }
 
 priv fn World.act_tool(mut w: World, id: str) -> bool {
-    let tools: [str; 15] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker"]
+    let tools: [str; 16] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker", "comment"]
     if id == "keep" {
         w.keep = !w.keep
+        return true
+    }
+    if id == "comment" && w.comments != WRITE_COMMENTS {
+        w.ask = ASK_NO_COMMENTS
         return true
     }
     if id == "image" {
         w.ask = ASK_IMAGE
         return true
     }
-    for k in 0..15 {
+    for k in 0..16 {
         if tools[k] == id {
             // Pressing the same key again goes back to choosing.
             w.set_tool(if w.tool == k && w.tool == ERASER { SELECT } else { k.to_u32() })

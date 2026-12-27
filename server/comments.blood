@@ -1,0 +1,271 @@
+/// What people say about a board, pinned to its shapes or to a place.
+///
+/// This is for people only. Agents and the command line neither see comments nor write them, and nothing that they do to
+/// a board takes any away.
+///
+/// Comments are kept beside the board, in `boards/<id>/comments`, and not in its log. So neither the drawing nor its files
+/// and pictures hold them, a page from before there were comments goes on as it did, and they are deleted with the board.
+/// Whoever may change the board may write them, and whoever may only look can read them.
+///
+/// A name proves nothing. Each browser has a key of its own, which only the server is told, and the file and the others
+/// get only what follows from it. Whoever has the key of a comment can delete it, and nobody else.
+namespace server
+
+/// How much there can be. All of it is read and written at once, so it stays small.
+const MOST_THREADS: u64 = 200
+const MOST_SAID: u64 = 50
+const MOST_TALK: u64 = 300_000
+/// The longest comment, in bytes. The page allows 1000 letters, and none takes more than three.
+pub const LONG_COMMENT: u64 = 3000
+
+/// One comment. When the first of several was deleted, it stays without its words, so that the answers still have a place.
+@derive(std.Json)
+pub struct Said {
+    pub id: u32
+    /// Follows from the key of whoever wrote it.
+    pub by: str
+    pub name: str
+    /// In milliseconds since 1970.
+    pub time: i64
+    pub text: str
+}
+
+/// A comment with its answers.
+@derive(std.Json)
+pub struct Thread {
+    pub id: u32
+    /// The shape that it holds on to, or 0, and how far across and down that it is.
+    pub shape: u32
+    pub across: f64
+    pub down: f64
+    /// Where it was made, or where its shape was last when that was taken away.
+    pub x: f64
+    pub y: f64
+    pub done: bool
+    pub said: Vec<Said>
+}
+
+@derive(std.Json)
+pub struct Talk {
+    /// Goes up with each change, so that a page knows when it has missed one.
+    pub n: u64
+    pub next: u32
+    pub threads: Vec<Thread>
+}
+
+/// What somebody wants to do: `add`, `reply`, `resolve`, `reopen` or `delete`.
+@derive(std.Json)
+pub struct Remark {
+    pub act: str
+    pub key: str
+    @std.Json(default) pub name: str
+    @std.Json(default) pub text: str
+    @std.Json(default) pub thread: u32
+    @std.Json(default) pub comment: u32
+    /// The name of a shape, such as `s12`.
+    @std.Json(default) pub shape: str
+    @std.Json(default) pub across: f64
+    @std.Json(default) pub down: f64
+    @std.Json(default) pub x: f64
+    @std.Json(default) pub y: f64
+}
+
+/// What came of it: a message for everybody, or in `no` why it does not go, in words.
+pub struct Answer {
+    pub news: str = ""
+    pub no: str = ""
+}
+
+priv fn no(why: str) -> Answer { Answer { no: why.clone() } }
+
+/// Whether this can be the key of a browser.
+priv fn is_key(key: str) -> bool { key.len() == 32 && blooddraw.is_image_name(key) }
+
+/// What others know of whoever has this key. It is different on each board, so nobody can tell that it is the same person.
+pub fn writer_of(key: str, board: str) -> str {
+    let whole = std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256(key, "comment $board")))
+    whole[0..24].clone()
+}
+
+/// Words that are safe to keep: no signs that nobody sees except line breaks, and nothing around them.
+pub fn tidy_words(text: str) -> str {
+    let out: Vec<u8> = []
+    for c in std.bytes.of_str(text) {
+        if c == '\r' { continue }
+        out.push(if (c < ' ' && c != '\n') || c == 127 { ' ' } else { c })
+    }
+    std.text.from_utf8_lossy(out).trim().clone()
+}
+
+/// A share of a shape. A line that is seen from far away can be missed by many times its height.
+priv fn sane_share(x: f64) -> f64 { if x > -10000.0 && x < 10000.0 { x } else { 0.5 } }
+
+pub fn no_talk() -> Talk { Talk { n: 0, next: 1, threads: [] } }
+
+priv fn Talk.find(t: Talk, id: u32) -> Option<u64> {
+    for k in 0..t.threads.len() { if t.threads[k].id == id { return .Some(k) } }
+    .None
+}
+
+/// Does what is asked, if this one may. `time` is now, in milliseconds.
+pub fn Talk.take(mut t: Talk, board: str, want: Remark, time: i64) -> Answer fails { bl.Fail } {
+    if !is_key(want.key) { fail .BadRequest }
+    let by = writer_of(want.key, board)
+    let writes = want.act == "add" || want.act == "reply"
+    let text = tidy_words(want.text)
+    if writes && text == "" { fail .BadRequest }
+    if text.len() > LONG_COMMENT { return no("This comment is too long.") }
+    let said = Said { id: t.next, by: by.clone(), name: blooddraw.good_name(want.name), time, text }
+    if want.act == "add" {
+        if t.threads.len() >= MOST_THREADS { return no("This board has $MOST_THREADS comments, which is the most for one. There is room again when somebody deletes theirs.") }
+        // The first comment of a thread has the number of the thread.
+        t.threads.push(Thread { id: t.next, shape: blooddraw.id_named(want.shape), across: sane_share(want.across), down: sane_share(want.down), x: blooddraw.sane_place(want.x), y: blooddraw.sane_place(want.y), done: false, said: [said] })
+        t.next += 1
+        t.n += 1
+        let k = t.threads.len() - 1
+        return Answer { news: t.news(k, 0, 1, 0) }
+    }
+    let k = t.find(want.thread) ?? return no("This comment is not there any more.")
+    match want.act {
+        "reply" => {
+            if t.threads[k].said.len() >= MOST_SAID { return no("This comment has as many replies as fit. Write a new one.") }
+            t.threads[k].said.push(said)
+            t.next += 1
+        }
+        "resolve" => { t.threads[k].done = true }
+        "reopen" => { t.threads[k].done = false }
+        "delete" => { return t.delete(k, want.comment, by)? }
+        _ => fail .BadRequest
+    }
+    t.n += 1
+    let all = t.threads[k].said.len()
+    Answer { news: t.news(k, if want.act == "reply" { all - 1 } else { all }, all, 0) }
+}
+
+priv fn Talk.delete(mut t: Talk, k: u64, id: u32, by: str) -> Answer fails { bl.Fail } {
+    let at: u64 = 0
+    while at < t.threads[k].said.len() && t.threads[k].said[at].id != id { at += 1 }
+    if at == t.threads[k].said.len() { return no("This comment is not there any more.") }
+    if t.threads[k].said[at].by != by { fail .Forbidden }
+    t.n += 1
+    if at > 0 { let _ = try t.threads[k].said.remove(at) } else {
+        // Nothing of it is kept but its place.
+        t.threads[k].said[0].by = ""
+        t.threads[k].said[0].name = ""
+        t.threads[k].said[0].text = ""
+    }
+    if t.threads[k].said.len() == 1 && t.threads[k].said[0].by == "" {
+        let over = t.threads[k].id
+        let _ = try t.threads.remove(k)
+        return Answer { news: "{\"n\":${t.n},\"over\":$over}" }
+    }
+    Answer { news: if at == 0 { t.news(k, 0, 1, 0) } else { t.news(k, 0, 0, id) } }
+}
+
+/// What is new in a thread: the comments in it from place `from` up to `to`, and the one that is gone.
+priv fn Talk.news(t: Talk, k: u64, from: u64, to: u64, gone: u32) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("n", t.n)
+    out.key("thread")
+    write_thread(mut out, t.threads[k], from, to)
+    if gone != 0 { out.field_u64("gone", gone.to_u64()) }
+    out.end_object()
+    out.finish()
+}
+
+priv fn write_thread(mut out: std.json.Writer, one: Thread, from: u64, to: u64) {
+    out.begin_object()
+    out.field_u64("id", one.id.to_u64())
+    out.field_u64("shape", one.shape.to_u64())
+    out.field_f64("across", one.across)
+    out.field_f64("down", one.down)
+    out.field_f64("x", one.x)
+    out.field_f64("y", one.y)
+    out.field_bool("done", one.done)
+    out.key("said")
+    out.begin_array()
+    for k in from..to {
+        out.begin_object()
+        out.field_u64("id", one.said[k].id.to_u64())
+        out.field_str("by", one.said[k].by)
+        out.field_str("colour", if one.said[k].by == "" { "" } else { blooddraw.colour_of_writer(one.said[k].by) })
+        out.field_str("name", one.said[k].name)
+        out.field_u64("time", one.said[k].time.to_u64())
+        out.field_str("text", one.said[k].text)
+        out.end_object()
+    }
+    out.end_array()
+    out.end_object()
+}
+
+/// All of it for a page. `me` is what others know of whoever asks, so that the page knows which comments are its own.
+pub fn Talk.whole(t: Talk, me: str) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_u64("n", t.n)
+    out.field_str("me", me)
+    out.key("threads")
+    out.begin_array()
+    for k in 0..t.threads.len() { write_thread(mut out, t.threads[k], 0, t.threads[k].said.len()) }
+    out.end_array()
+    out.end_object()
+    out.finish()
+}
+
+// ── On disk ──
+
+priv fn read_talk(dir: str, board: str) -> Talk needs { std.sys.Fs } fails { bl.Fail } {
+    let path = "$dir/boards/$board/comments"
+    if !(std.sys.Fs.exists(path) ?? fail .Internal) { return no_talk() }
+    // One that cannot be read is left as it is, and not written over.
+    std.json.decode<Talk>(std.sys.Fs.read_text(path) ?? fail .Internal) catch { _ => fail .Internal }
+}
+
+/// Writes all of it, and gives how much more of the disk it takes. `.None` when it is too much for one board.
+priv fn write_talk(dir: str, board: str, t: Talk, grows: bool) -> Option<(u64, u64)> needs { std.sys.Fs } fails { bl.Fail } {
+    let path = "$dir/boards/$board/comments"
+    let text = std.json.encode(t)
+    if grows && text.len() > MOST_TALK { return .None }
+    let before: u64 = if (try std.sys.Fs.stat(path)) is .Ok(stat) { blocks(stat.len) } else { 0 }
+    std.sys.Fs.write_durable(path, text, .Ordered) catch { _ => fail .Internal }
+    .Some((before, blocks(text.len())))
+}
+
+/// All comments of a board. `key` is that of whoever asks, or empty.
+pub fn Shelf.comments(mut _s: Shelf, dir: str, pass: Pass, key: str) -> str needs { std.sys.Fs } fails { bl.Fail } {
+    read_talk(dir, pass.board)?.whole(if is_key(key) { writer_of(key, pass.board) } else { "" })
+}
+
+/// Does what somebody wants with a comment, and tells everyone who has the board open.
+pub fn Shelf.comment(mut s: Shelf, dir: str, pass: Pass, want: Remark) -> Answer needs { Machine } fails { bl.Fail } {
+    if !pass.edit { fail .Forbidden }
+    let t = read_talk(dir, pass.board)?
+    let a = t.take(pass.board, want, std.sys.Clock.wall().ns / 1_000_000)?
+    if a.no != "" { return a }
+    let grows = want.act == "add" || want.act == "reply"
+    if grows && s.is_full() { fail .ServiceUnavailable }
+    let .Some(size) = write_talk(dir, pass.board, t, grows)? else { return no("This board has as many comments as fit. There is room again when somebody deletes theirs.") }
+    s.disk = s.disk + size.1 - std.num.min(size.0, s.disk)
+    let _ = bl.Live.send(pass.topic, "comments", a.news)
+    a
+}
+
+/// Notes where the comments of shapes are that were just taken away, so that they stay there. `gone` has the numbers of
+/// the shapes, with their text. When this fails, the shapes are gone all the same, and the comments are where they were made.
+pub fn Shelf.leave_comments(mut s: Shelf, dir: str, board: str, gone: Vec<(u32, str)>) needs { std.sys.Fs, Easel } fails { bl.Fail } {
+    let t = read_talk(dir, board)?
+    let any = false
+    for k in 0..t.threads.len() {
+        for one in gone {
+            if one.0 != t.threads[k].shape { continue }
+            if Easel.last_spot(one.1, t.threads[k].across, t.threads[k].down) is .Some(p) {
+                t.threads[k].x = p.x
+                t.threads[k].y = p.y
+                any = true
+            }
+        }
+    }
+    if !any { return }
+    if write_talk(dir, board, t, false)? is .Some(size) { s.disk = s.disk + size.1 - std.num.min(size.0, s.disk) }
+}

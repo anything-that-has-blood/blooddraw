@@ -244,6 +244,29 @@ pub fn app_people(mut world: [World], mut out: [u8]) -> u32 {
     give(mut out, text)
 }
 
+// ── Comments. See `pins.blood` ──
+
+@export("app_comments")
+pub fn app_comments(mut world: [World], how: u32) { world[0].allow_comments(how) }
+
+/// Where a new comment goes, as five numbers.
+@export("app_pin_here")
+pub fn app_pin_here(mut world: [World], mut out: [f64]) {
+    if out.len() < 5 { return }
+    let p = world[0].pin_here()
+    out[0] = p.to.to_f64()
+    out[1] = p.across
+    out[2] = p.down
+    out[3] = p.x
+    out[4] = p.y
+}
+
+@export("app_pins")
+pub fn app_pins(mut world: [World], mut pins: [f64]) { world[0].place_pins(mut pins) }
+
+@export("app_look_to")
+pub fn app_look_to(mut world: [World], x: f64, y: f64) { world[0].look_to(x, y) }
+
 // ── Files, the clipboard and pictures ──
 
 /// The drawing as a file, or with `only` what is selected. `files` is JSON with the images.

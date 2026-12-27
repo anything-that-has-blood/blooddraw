@@ -48,6 +48,7 @@ priv fn World.may_draw(mut w: World) {
 /// Shares the drawing. New shapes get ids from block `n`, and all that is there goes out with the next messages.
 /// Without a block, which is 0, this one only listens.
 pub fn World.share(mut w: World, n: u32) {
+    w.allow_comments(NO_COMMENTS)
     if n > 0 { w.may_draw() }
     w.shared = true
     w.alone()
@@ -63,6 +64,7 @@ pub fn World.share(mut w: World, n: u32) {
 
 /// Ends sharing. The drawing stays as it is.
 pub fn World.unshare(mut w: World) {
+    w.allow_comments(NO_COMMENTS)
     w.alone()
     w.shared = false
     w.marks_len = 0

@@ -1,0 +1,113 @@
+/// Where comments are pinned to the drawing.
+///
+/// A comment holds on to a shape and goes along with it, or stays at a place of its own. The comments themselves are no
+/// part of the drawing: the page has them from the server, and asks here only where their pins are now.
+namespace blooddraw
+
+// ── What the page says about comments here ──
+pub const NO_COMMENTS: u32 = 0
+pub const READ_COMMENTS: u32 = 1
+pub const WRITE_COMMENTS: u32 = 2
+
+/// Where a new comment goes: the shape that it holds on to, or 0, how far across and down that shape it is, and the place itself.
+@derive(Copy)
+pub struct Pin {
+    pub to: u32 = 0
+    pub across: f64 = 0.5
+    pub down: f64 = 0.5
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+/// Says whether there can be comments, and whether this one may write them.
+pub fn World.allow_comments(mut w: World, how: u32) {
+    w.comments = how
+    if how != WRITE_COMMENTS && w.tool == COMMENT_TOOL { w.set_tool(SELECT) }
+    w.stale_panel = true
+}
+
+/// A place on a shape, wherever the shape is now. A line that goes straight across has no height, so 1 is the least.
+fn spot_of(s: Shape, across: f64, down: f64) -> Point {
+    let cx = s.x + s.w * 0.5
+    let cy = s.y + s.h * 0.5
+    let q = turned(cx + (across - 0.5) * std.f64.max(s.w, 1.0), cy + (down - 0.5) * std.f64.max(s.h, 1.0), cx, cy, s.angle)
+    pt(q.0, q.1)
+}
+
+/// The shape that a comment made here is about. `MANY` when there is none.
+priv fn World.meant_at(mut w: World, x: f64, y: f64) -> u64 {
+    let hit = w.shape_at(x, y, true)
+    if hit < MANY { return hit }
+    // Within the outline is close enough here, also when nothing fills it. A frame only counts when nothing in it does.
+    let frame = MANY
+    let i = w.count
+    while i > 0 {
+        i -= 1
+        let s = w.shapes[i]
+        if !w.probe(s, x, y).1 { continue }
+        if s.kind != FRAME { return i }
+        if frame == MANY { frame = i }
+    }
+    frame
+}
+
+/// Where the hand is, for a new comment.
+pub fn World.pin_here(mut w: World) -> Pin {
+    let x = w.hand.x
+    let y = w.hand.y
+    let i = w.meant_at(x, y)
+    if i == MANY { return Pin { x, y } }
+    let s = w.shapes[i]
+    let cx = s.x + s.w * 0.5
+    let cy = s.y + s.h * 0.5
+    let q = turned(x, y, cx, cy, -s.angle)
+    Pin { to: s.id, across: 0.5 + (q.0 - cx) / std.f64.max(s.w, 1.0), down: 0.5 + (q.1 - cy) / std.f64.max(s.h, 1.0), x, y }
+}
+
+/// Finds where pins are now. Each has five numbers: the shape, how far across and down it is, and the last place that is
+/// known. They become: whether the shape is there, the place in the window, and the place in the drawing. Without its shape,
+/// a pin stays at the last place.
+pub fn World.place_pins(mut w: World, mut pins: [f64]) {
+    let drafts = w.draft_places()
+    for k in 0..pins.len() / 5 {
+        let at = k * 5
+        let id = pins[at].to_u32()
+        let p = pt(pins[at + 3], pins[at + 4])
+        pins[at] = 0.0
+        let i = w.find(id)
+        if i < MANY {
+            // While somebody else is moving it, the pin goes along.
+            let s = if drafts.lookup(id) is .Some(d) { w.drafts[d].shape } else { w.shapes[i] }
+            p = spot_of(s, pins[at + 1], pins[at + 2])
+            pins[at] = 1.0
+        }
+        pins[at + 1] = (p.x - w.camera.x) * w.camera.zoom
+        pins[at + 2] = (p.y - w.camera.y) * w.camera.zoom
+        pins[at + 3] = p.x
+        pins[at + 4] = p.y
+    }
+}
+
+/// Moves the window so that this place is in its middle.
+pub fn World.look_to(mut w: World, x: f64, y: f64) {
+    w.camera.x = x - (w.camera.left + w.camera.w) * 0.5 / w.camera.zoom
+    w.camera.y = y - w.camera.h * 0.5 / w.camera.zoom
+    w.redraw()
+}
+
+// ── On the server ──
+
+/// Where a pin on a shape was, from the text of the shape. `.None` when that is no shape.
+pub fn World.last_spot(mut w: World, text: str, across: f64, down: f64) -> Option<Point> {
+    w.blank()
+    let doc = std.json.Doc.parse(text) ?? return .None
+    let s = w.read_shared(doc.root())
+    if s.id == 0 { return .None }
+    .Some(spot_of(s, across, down))
+}
+
+/// A number from a stranger that is a place, or 0.
+pub fn sane_place(x: f64) -> f64 { sane(x) }
+
+/// The colour for whoever wrote a comment, which is the same for everybody. `by` is what tells people apart.
+pub fn colour_of_writer(by: str) -> str { colour_name(COLOURS[(number_of(by) % 8).to_u64()]) }

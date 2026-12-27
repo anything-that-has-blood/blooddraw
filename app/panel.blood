@@ -126,12 +126,14 @@ pub fn World.panel(mut w: World) -> str {
     show.push(if locked { "locked" } else { "unlocked" })
     if chosen == 0 { show.push("nothing") }
     if w.styled { show.push("styled") }
+    if w.comments != NO_COMMENTS { show.push("comments") }
+    if w.comments == WRITE_COMMENTS { show.push("comment") }
     if show.len() > 0 && (any || chosen > 0) && !w.view_only { show.push("panel") }
     let hidden_locks = false
     for i in 0..w.count { hidden_locks = hidden_locks || w.shapes[i].locked }
     if hidden_locks { show.push("some-locked") }
 
-    let tools: [str; 15] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker"]
+    let tools: [str; 16] = ["select", "hand", "rectangle", "diamond", "ellipse", "arrow", "line", "pen", "text", "image", "frame", "eraser", "laser", "lasso", "picker", "comment"]
     let on: Vec<str> = [tools[w.tool].clone()]
     if w.keep { on.push("keep") }
     if w.grid { on.push("grid") }

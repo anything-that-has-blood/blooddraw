@@ -697,10 +697,11 @@ test "whatever is done, the drawing stays whole" {
         // The same drawing comes out of its file.
         let text = w.save(false, "{}")
         let n = w.count
-        // All the way back, and all the way forth.
+        // All the way back, and forth to where it was. The last thing done can be an undo, and then there is more to redo.
+        let at = w.undo_to
         for _ in 0..400 { w.undo() }
         assert w.fault() == ""
-        for _ in 0..400 { w.redo() }
+        while w.undo_to < at { w.redo() }
         assert w.count == n && w.fault() == ""
         assert w.save(false, "{}") == text
         assert w.open(text)

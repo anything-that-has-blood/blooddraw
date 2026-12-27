@@ -106,5 +106,6 @@
 <symbol id="i-head-dot" viewBox="0 0 24 24"><path d="M4 12h9"/><circle cx="17" cy="12" r="4" fill="currentColor"/></symbol>
 <symbol id="i-head-kite" viewBox="0 0 24 24"><path d="M4 12h6l5.500-4.500L21 12l-5.500 4.500L10 12" fill="currentColor"/></symbol>
 <symbol id="i-head-crow" viewBox="0 0 24 24"><path d="M4 12h16M20 6l-8 6 8 6"/></symbol>
+<symbol id="i-message-circle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.290a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
 <symbol id="i-laser" viewBox="0 0 24 24"><path d="M4 20 13 11"/><circle cx="16" cy="8" r="2" fill="currentColor"/><path d="M16 2v1.500M22 8h-1.500M20.200 3.800l-1 1M20.200 12.200l-1-1M11.800 3.800l1 1"/></symbol>
 </svg>

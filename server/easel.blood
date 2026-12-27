@@ -6,6 +6,8 @@ pub service Easel {
     fn sort_out(text: str) -> Option<blooddraw.Message> from {}
     /// Reads what somebody with a board open says about themselves, and leaves out what does not belong there.
     fn sort_here(text: str, edit: bool) -> Option<str> from {}
+    /// Where a comment on a shape was, from the text of the shape. See `comments.blood`.
+    fn last_spot(shape: str, across: f64, down: f64) -> Option<blooddraw.Point>
     /// What is on a board, in words for an agent.
     fn tell(whole: str) -> str from {}
     /// Draws on a board what an agent asks for, or lays out what is there. `block` is a block of ids of its own.
@@ -28,6 +30,7 @@ pub layer Easel.One(fonts: str): Easel needs { std.sys.Fs, std.sys.Clock } {
         world.with() { mut w => out = w[0].sort_here(text, edit) }
         out
     }
+    fn last_spot(shape: str, across: f64, down: f64) -> Option<blooddraw.Point> { world.with() { mut w => w[0].last_spot(shape, across, down) } }
     fn tell(whole: str) -> str {
         let out = ""
         world.with() { mut w => out = tell_board(mut w[0], whole) }

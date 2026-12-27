@@ -91,6 +91,17 @@ export async function load() {
     hereOut: () => bytes((at, long) => blood.app_here_out(...w, at, long)),
     hereIn: (text) => blood.app_here_in(...w, ...put(input, text)),
     people: () => JSON.parse(bytes((at, long) => blood.app_people(...w, at, long))),
+    comments: (how) => blood.app_comments(...w, how),
+    lookTo: (x, y) => blood.app_look_to(...w, x, y),
+    pinHere() { const at = more.grow(40); blood.app_pin_here(...w, at, 5); return [...new Float64Array(blood.memory.buffer, at, 5)]; },
+    /// Where pins are now, five numbers for each. See `World.place_pins`.
+    pins(all) {
+      const long = all.length * 5, at = more.grow(long * 8);
+      new Float64Array(blood.memory.buffer, at, long).set(all.flatMap((t) => [t.shape, t.across, t.down, t.x, t.y]));
+      blood.app_pins(...w, at, long);
+      const now = new Float64Array(blood.memory.buffer, at, long);
+      return all.map((_, k) => [...now.subarray(k * 5, k * 5 + 5)]);
+    },
     save(only, files) {
       const text = put(more, files);
       return bytes((at, long) => blood.app_save(...w, only ? 1 : 0, ...text, at, long));

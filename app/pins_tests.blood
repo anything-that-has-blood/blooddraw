@@ -1,0 +1,132 @@
+namespace blooddraw
+
+/// Where the pin is now, in the drawing, and whether its shape is there.
+priv fn pin_now(mut w: World, p: Pin) -> (f64, f64, bool) {
+    let five: [f64; 5] = [p.to.to_f64(), p.across, p.down, p.x, p.y]
+    w.place_pins(mut five)
+    assert close(five[1], (five[3] - w.camera.x) * w.camera.zoom) && close(five[2], (five[4] - w.camera.y) * w.camera.zoom)
+    (five[3], five[4], five[0] == 1.0)
+}
+
+/// Chooses the tool and clicks. Gives what the page has to do.
+priv fn click_comment(mut w: World, x: f64, y: f64) -> u32 {
+    w.act("comment")
+    w.down(1, 0, x, y, 0.5, 0, 0)
+    w.up(1, x, y)
+    let ask = w.ask
+    w.ask = 0
+    ask
+}
+
+test "a pin goes along with its shape, and stays when the shape is gone" {
+    let one = someone()
+    let text = follows(mut one[0])
+    on_the_server(mut one[0], text)
+}
+
+priv fn follows(mut w: World) -> str {
+    joined(mut w, desk(), 1)
+    w.allow_comments(WRITE_COMMENTS)
+    w.act("rectangle")
+    let _ = w.drag(1, 100.0, 100.0, 0.5, 0)
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = w.drag(1, 300.0, 200.0, 0.5, 0)
+    w.up(1, 300.0, 200.0)
+    assert w.count == 1
+    // Nothing fills it, and still the comment is about it.
+    assert click_comment(mut w, 250.0, 150.0) == ASK_COMMENT && w.tool == SELECT && w.count == 1
+    let p = w.pin_here()
+    assert p.to == w.shapes[0].id && close(p.across, 0.75) && close(p.down, 0.5)
+    w.shapes[0].x += 40.0
+    w.shapes[0].w = 400.0
+    w.touch(0)
+    let _ = w.commit()
+    let now = pin_now(mut w, p)
+    assert close(now.0, 440.0) && close(now.1, 150.0) && now.2
+    // Turned halfway around, the right side is at the left.
+    w.shapes[0].angle = 3.14159265358979
+    w.touch(0)
+    let _ = w.commit()
+    now = pin_now(mut w, p)
+    assert close(now.0, 240.0) && close(now.1, 150.0)
+    let text = first_sent(w.share_out())
+    p.x = now.0
+    p.y = now.1
+    w.act("select-all")
+    w.act("delete")
+    assert w.count == 0
+    now = pin_now(mut w, p)
+    assert close(now.0, 240.0) && close(now.1, 150.0) && !now.2
+    w.act("undo")
+    assert w.count == 1 && pin_now(mut w, p).2
+    text
+}
+
+/// The server has only the text of a shape when it goes, and finds the same place.
+priv fn on_the_server(mut w: World, text: str) {
+    let last = w.last_spot(text, 0.75, 0.5) ?? pt(0.0, 0.0)
+    assert close(last.x, 240.0) && close(last.y, 150.0) && w.last_spot("{}", 0.5, 0.5).is_none() && w.last_spot("", 0.5, 0.5).is_none()
+}
+
+test "a comment on an empty place holds on to nothing, and one in a frame to the frame" {
+    let one = someone()
+    empty_place(mut one[0])
+}
+
+priv fn empty_place(mut w: World) {
+    joined(mut w, desk(), 1)
+    w.allow_comments(WRITE_COMMENTS)
+    assert click_comment(mut w, 500.0, 400.0) == ASK_COMMENT
+    let p = w.pin_here()
+    assert p.to == 0 && close(p.x, 500.0) && close(p.y, 400.0)
+    w.act("frame")
+    let _ = w.drag(1, 100.0, 100.0, 0.5, 0)
+    w.down(1, 0, 100.0, 100.0, 0.5, 0, 0)
+    let _ = w.drag(1, 600.0, 500.0, 0.5, 0)
+    w.up(1, 600.0, 500.0)
+    assert click_comment(mut w, 500.0, 400.0) == ASK_COMMENT && w.pin_here().to == w.shapes[0].id
+    // A second finger zooms, and makes no comment.
+    w.act("comment")
+    w.down(1, 1, 300.0, 300.0, 0.5, 0, 0)
+    w.down(2, 1, 400.0, 300.0, 0.5, 0, 0)
+    w.up(1, 300.0, 300.0)
+    w.up(2, 400.0, 300.0)
+    assert w.ask == 0
+    // Odd numbers do no harm.
+    let odd: [f64; 10] = [-1.0, 1.0e300, -1.0e300, 5.0, 6.0, 1.0e300, 0.0, 0.0, 7.0, 8.0]
+    w.place_pins(mut odd)
+    assert odd[0] == 0.0 && odd[3] == 5.0 && odd[8] == 7.0
+}
+
+test "the tool is only there where comments are" {
+    let one = someone()
+    only_there(mut one[0])
+}
+
+priv fn only_there(mut w: World) {
+    begun(mut w)
+    assert w.open("{\"elements\":[]}")
+    w.act("comment")
+    assert w.ask == ASK_NO_COMMENTS && w.tool == SELECT && !w.panel().contains("\"comments\"")
+    w.ask = 0
+    w.share(1)
+    w.allow_comments(WRITE_COMMENTS)
+    assert w.panel().contains("\"comments\",\"comment\"")
+    w.act("comment")
+    assert w.tool == COMMENT_TOOL && w.ask == 0
+    // The connection ends, or another drawing is opened.
+    w.unshare()
+    assert w.tool == SELECT && w.comments == NO_COMMENTS
+    w.only_look()
+    w.share(0)
+    w.allow_comments(READ_COMMENTS)
+    w.act("comment")
+    assert w.tool == PAN_TOOL && w.ask == 0 && w.panel().contains("\"comments\"") && !w.panel().contains("\"comments\",\"comment\"")
+}
+
+/// The first shape in a message.
+priv fn first_sent(message: str) -> str {
+    let doc = std.json.Doc.parse(message) ?? return ""
+    let list = doc.root().get("put") ?? return ""
+    if list.at(0) is .Some(n) { n.encode() } else { "" }
+}

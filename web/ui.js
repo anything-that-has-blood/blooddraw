@@ -27,7 +27,7 @@ export function keyName(keys) {
   return parts.map((p) => names[p] ?? p.toUpperCase()).join(isMac ? "" : "+");
 }
 
-const TOOLS = [["hand", "hand"], ["select", "mouse-pointer-2"], ["rectangle", "square"], ["diamond", "diamond"], ["ellipse", "circle"], ["arrow", "move-up-right"], ["line", "minus"], ["pen", "pencil"], ["text", "type"], ["image", "image"], ["eraser", "eraser"]];
+const TOOLS = [["hand", "hand"], ["select", "mouse-pointer-2"], ["rectangle", "square"], ["diamond", "diamond"], ["ellipse", "circle"], ["arrow", "move-up-right"], ["line", "minus"], ["pen", "pencil"], ["text", "type"], ["image", "image"], ["eraser", "eraser"], ["comment", "message-circle", "comment", "wide-only"]];
 const LINES = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00"], BACKS = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99"];
 const PAPERS = ["#ffffff", "#f8f9fa", "#f5faff", "#fffce8", "#fdf8f6"];
 const MANY_COLOURS = [
@@ -68,11 +68,11 @@ const CONTEXT = [
   ["select-all", "check", "nothing"], ["grid", "grid-3x3", "nothing"], ["snap", "magnet", "nothing"], ["zen", "focus", "nothing"], ["view", "eye", "nothing"],
 ];
 const MAIN = [
-  ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], null,
+  ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], ["page:comments", "message-circle", "comments"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
   ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "themes", "paper", null, ["clear", "trash-2"],
 ];
-const MORE = [["hand", "hand", undefined, "narrow-only"], ["frame", "frame"], ["laser", "laser"], ["lasso", "lasso"], ["picker", "pipette"], null, ["keep", "lock"]];
+const MORE = [["hand", "hand", undefined, "narrow-only"], ["frame", "frame"], ["laser", "laser"], ["lasso", "lasso"], ["picker", "pipette"], ["comment", "message-circle", "comment", "narrow-only"], null, ["keep", "lock"]];
 
 export function buildUi(app) {
   const names = new Map(app.commands.map((c) => [c.id, c]));
@@ -83,8 +83,8 @@ export function buildUi(app) {
 
   // ── The tools ──
   const tools = $("tools");
-  for (const [id, sign] of TOOLS) {
-    const b = el("button", { class: "icon", "data-do": id, title: tip(id), "aria-label": names.get(id).name }, icon(sign));
+  for (const [id, sign, only, where] of TOOLS) {
+    const b = el("button", { class: `icon ${where ?? ""}`, "data-do": id, "data-show": only, title: tip(id), "aria-label": names.get(id).name }, icon(sign));
     tools.append(b);
     if (id === "select") tools.append(el("hr"));
   }
@@ -248,7 +248,7 @@ export function buildUi(app) {
     for (const e of document.querySelectorAll("[data-show]")) e.hidden = !shown.has(e.dataset.show);
     panel.hidden = !shown.has("panel");
     $("style-button").disabled = panel.hidden;
-    $("more-button").setAttribute("aria-pressed", String(MORE.some((m) => m && m[0] !== "keep" && m[0] !== "hand" && on.has(m[0]))));
+    $("more-button").setAttribute("aria-pressed", String(MORE.some((m) => m && !["keep", "hand", "comment"].includes(m[0]) && on.has(m[0]))));
     for (const b of document.querySelectorAll("[data-colour]")) {
       b.disabled = off.has(`${b.dataset.colour}:`);
       const c = p.values[b.dataset.colour];

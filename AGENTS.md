@@ -16,7 +16,7 @@ For AI agents that change this repository, and useful to people too. To draw on 
 ## Rules
 
 - Write it in Blood. JavaScript is only for what a browser cannot do without it, and stays in `web/`. No Node, Python or other language, also not for tests and tools.
-- The app, MCP and the command line are equal ways into Blooddraw. What one of them can do to a drawing, the others should be able to do as well.
+- The app, MCP and the command line are equal ways into Blooddraw. What one of them can do to a drawing, the others should be able to do as well. Comments are a deliberate exception: they are for people only, so MCP, the guides for agents and the command line do not offer or mention them.
 - Agents never get a list of boards. As for people, the link is what lets them in.
 - Never commit secrets, `.env` files, or links of real boards: whoever has a link for editing can edit.
 - What comes from others, such as names, text and files, is not to be trusted. Show it as text, never as HTML, and keep limits on its size.

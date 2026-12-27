@@ -15,6 +15,7 @@ pub const ERASER: u32 = 11
 pub const LASER: u32 = 12
 pub const LASSO: u32 = 13
 pub const PICKER: u32 = 14
+pub const COMMENT_TOOL: u32 = 15
 
 // ── What it is doing ──
 pub const IDLE: u32 = 0
@@ -34,6 +35,7 @@ pub const POINTING: u32 = 12
 pub const PINCHING: u32 = 13
 pub const LASSOING: u32 = 14
 pub const NOTHING: u32 = 15
+pub const PINNING: u32 = 16
 
 pub const SHIFT: u32 = 1
 pub const CONTROL: u32 = 2
@@ -95,7 +97,7 @@ pub fn World.down(mut w: World, id: u32, kind: u32, sx: f64, sy: f64, press: f64
     w.hand.tap_y = sy
     let tool = w.tool
     // Once a pen was used, fingers only move the drawing about.
-    let palm = kind == 1 && w.hand.pen && tool >= DRAWING && tool != TOOL_TEXT && tool != TOOL_IMAGE
+    let palm = kind == 1 && w.hand.pen && tool >= DRAWING && tool != TOOL_TEXT && tool != TOOL_IMAGE && tool != COMMENT_TOOL
     if button == 1 || has(mods, SPACE_BAR) || tool == PAN_TOOL || palm || (w.view_only && tool != LASER) {
         w.hand.mode = PANNING
         if w.view_only && double { w.open_link(p.x, p.y) }
@@ -124,6 +126,7 @@ pub fn World.down(mut w: World, id: u32, kind: u32, sx: f64, sy: f64, press: f64
         w.sparks_len = 0
         w.spark(p.x, p.y, true)
     }
+    if tool == COMMENT_TOOL { w.hand.mode = PINNING }
     if tool == PICKER {
         w.pick_colour(p.x, p.y, has(mods, SHIFT))
         w.hand.mode = NOTHING
@@ -345,6 +348,10 @@ pub fn World.up(mut w: World, id: u32, sx: f64, sy: f64) {
         w.set_tool(SELECT)
     }
     if mode == POINTING { w.finish_point() }
+    if mode == PINNING {
+        w.ask = ASK_COMMENT
+        w.done_drawing()
+    }
     w.hand.hold0 = 0
     w.hand.hold1 = 0
     // Words that were just begun become a step once they are written.

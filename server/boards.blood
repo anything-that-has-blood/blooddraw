@@ -8,6 +8,7 @@
 ///   boards/<id>/keys            the hashes of its two secrets
 ///   boards/<id>/used            when it was last opened, unless it was changed later
 ///   boards/<id>/images/<name>   pictures
+///   boards/<id>/comments        what people say about it, see `comments.blood`
 namespace server
 
 /// What one board may hold. The page takes at most twice as much, and keeps room for undoing.
@@ -60,6 +61,10 @@ pub service Boards {
     fn add_image(pass: Pass, name: str, data: str) fails { bl.Fail }
     /// Makes new links. The old ones open nothing from now on.
     fn relink(pass: Pass) -> Links from {} fails { bl.Fail }
+    /// All comments, as the page reads them. `key` is that of whoever asks, see `comments.blood`.
+    fn comments(pass: Pass, key: str) -> str from {} fails { bl.Fail }
+    /// Writes, resolves or deletes a comment, and tells everyone who has the board open.
+    fn comment(pass: Pass, want: Remark) -> Answer from {} fails { bl.Fail }
     fn remove(pass: Pass) fails { bl.Fail }
 }
 
@@ -88,7 +93,7 @@ priv struct Board {
 }
 
 /// The boards in memory, and how much of the disk all of them take.
-priv struct Shelf {
+struct Shelf {
     boards: Map<str, Board>
     disk: u64
     /// Counts uses, so that the board that was used longest ago is let go first.
@@ -100,7 +105,7 @@ priv struct Shelf {
 }
 
 /// Whether there is no room for more.
-priv fn Shelf.is_full(mut s: Shelf) -> bool needs { std.sys.Clock } {
+fn Shelf.is_full(mut s: Shelf) -> bool needs { std.sys.Clock } {
     let day = std.sys.Clock.wall().ns / DAY_NS
     if day != s.day {
         s.day = day
@@ -152,6 +157,14 @@ pub layer Boards.Disk(move dir: str, days: i64): Boards needs { Machine } fails 
     }
     fn remove(pass: Pass) fails { bl.Fail } {
         let r: Result<(), bl.Fail> = shelf.with({ mut s => try s.remove(dir, pass) })
+        r?
+    }
+    fn comments(pass: Pass, key: str) -> str fails { bl.Fail } {
+        let r: Result<str, bl.Fail> = shelf.with({ mut s => try s.comments(dir, pass, key) })
+        r?
+    }
+    fn comment(pass: Pass, want: Remark) -> Answer fails { bl.Fail } {
+        let r: Result<Answer, bl.Fail> = shelf.with({ mut s => try s.comment(dir, pass, want) })
         r?
     }
 }
@@ -447,6 +460,11 @@ priv fn Shelf.change(mut s: Shelf, dir: str, pass: Pass, message: str) -> u64 ne
     out.push_str("]}")
     let line = out.to_str() ?? fail .Internal
     let before = (b.bytes, b.points, b.letters, b.shapes.len())
+    // Comments on shapes that go stay where they are then.
+    let left: Vec<(u32, str)> = []
+    if m.gone.len() > 0 && (std.sys.Fs.exists("$dir/boards/${pass.board}/comments") ?? false) {
+        for id in m.gone { if b.shapes.get_view(id) is .Some(k) { left.push((id, k.text.clone())) } }
+    }
     for one in m.put { b.set(one.id, one.text.clone(), one.points, one.letters) }
     for id in m.gone { b.unset(id) }
     if m.paper != "" { b.paper = m.paper.clone() }
@@ -458,6 +476,7 @@ priv fn Shelf.change(mut s: Shelf, dir: str, pass: Pass, message: str) -> u64 ne
     if grows && s.is_full() { fail .ServiceUnavailable }
     s.write_line(dir, mut b, line)?
     let seq = b.seq
+    if left.len() > 0 { let _ = try s.leave_comments(dir, pass.board, left) }
     s.keep(move b)
     let _ = bl.Live.send(pass.topic, "change", line)
     seq

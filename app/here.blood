@@ -472,9 +472,7 @@ pub fn World.visit(mut w: World, id: u32) {
     for k in 0..w.people_len {
         let p = w.people[k]
         if p.id != id || !p.points { continue }
-        w.camera.x = p.x - (w.camera.left + w.camera.w) * 0.5 / w.camera.zoom
-        w.camera.y = p.y - w.camera.h * 0.5 / w.camera.zoom
-        w.redraw()
+        w.look_to(p.x, p.y)
     }
 }
 

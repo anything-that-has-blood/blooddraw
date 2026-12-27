@@ -115,6 +115,17 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
             Gate.passed_on(who, (long + 60) * bl.Live.listeners(pass.topic))
             bl.Resp.empty(204)
         }
+        // For people only: agents are not told of it. See `comments.blood`.
+        ("GET", "/api/board/comments") => bl.Resp { body: Boards.comments(pass, req.header("x-comment-key") ?? "")? }.with_header("content-type", "application/json")
+        ("POST", "/api/board/comments") => {
+            if req.body.len() > MOST_HERE { fail .PayloadTooLarge }
+            need_json(req)?
+            if !Gate.may_remark(who) { return refusal(429, Gate.why_no_remark(who)) }
+            let a = Boards.comment(pass, req.json<Remark>()?)?
+            if a.no != "" { return bl.Resp.json(409, Reason { error: "conflict", message: a.no.clone() }) }
+            Gate.passed_on(who, (a.news.len() + 60) * bl.Live.listeners(pass.topic))
+            bl.Resp { body: a.news.clone() }.with_header("content-type", "application/json")
+        }
         ("POST", "/api/board/block") => bl.Resp.json(200, Number { n: Boards.block(pass)?.to_u64() })
         ("POST", "/api/board/name") => {
             Boards.rename(pass, req.json<NewName>()?.name)?

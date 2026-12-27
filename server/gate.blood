@@ -43,6 +43,8 @@ priv struct Visitor {
     /// The same for one board, whoever draws on it.
     stirs: Pail = Pail { left: 400.0, most: 400.0, per_second: 120.0 }
     boards: Pail = Pail { left: 30.0, most: 30.0, per_second: 0.01 }
+    /// What they do with comments. Each is written to the disk with all others of the board, and goes to everybody on it.
+    remarks: Pail = Pail { left: 120.0, most: 120.0, per_second: 0.2 }
     bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
     own: Pail = Pail { left: OWN_BYTES, most: OWN_BYTES, per_second: OWN_FILL }
     passed: Pail = Pail { left: OWN_PASSED, most: OWN_PASSED, per_second: PASSED_FILL }
@@ -64,6 +66,8 @@ pub service Gate {
     /// Whether this visitor may ask for something now.
     fn may_ask(who: str) -> bool
     fn may_create(who: str) -> bool
+    /// Whether this visitor may write, resolve or delete a comment now.
+    fn may_remark(who: str) -> bool
     /// Whether this visitor may tell others something now: what they draw, or where they point.
     fn may_show(who: str) -> bool
     /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
@@ -80,6 +84,8 @@ pub service Gate {
     fn why(who: str) -> Wait
     /// Why this visitor may not begin a board.
     fn why_no_board(who: str) -> Wait
+    /// Why this visitor may not do anything with comments.
+    fn why_no_remark(who: str) -> Wait
 }
 
 pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
@@ -87,12 +93,14 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
     fn may_create(who: str) -> bool { book.with() { mut b => b.begin(who) } }
+    fn may_remark(who: str) -> bool { book.with() { mut b => b.remark(who) } }
     fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.stir("$what $board") } }
     fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
     fn sent(who: str, bytes: u64, ns: u64) { book.with() { mut b => b.count(dir, who, bytes, ns) } }
     fn passed_on(who: str, bytes: u64) { book.with() { mut b => b.pass_on(dir, who, bytes) } }
     fn why(who: str) -> Wait { book.with() { mut b => b.why(who) } }
     fn why_no_board(who: str) -> Wait { book.with() { mut b => b.why_no_board(who) } }
+    fn why_no_remark(who: str) -> Wait { book.with() { mut b => b.why_no_remark(who) } }
     fn is_open() -> bool { book.with() { mut b => b.is_open() } }
 }
 
@@ -100,12 +108,14 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
 pub layer Gate.Open: Gate {
     fn may_ask(_who: str) -> bool { true }
     fn may_create(_who: str) -> bool { true }
+    fn may_remark(_who: str) -> bool { true }
     fn may_show(_who: str) -> bool { true }
     fn may_stir(_what: str, _board: str) -> bool { true }
     fn sent(_who: str, _bytes: u64, _ns: u64) {}
     fn passed_on(_who: str, _bytes: u64) {}
     fn why(_who: str) -> Wait { Wait { text: "", seconds: 5 } }
     fn why_no_board(_who: str) -> Wait { Wait { text: "", seconds: 5 } }
+    fn why_no_remark(_who: str) -> Wait { Wait { text: "", seconds: 5 } }
     fn is_open() -> bool { true }
 }
 
@@ -132,6 +142,7 @@ priv fn Book.visitor(mut b: Book, who: str) -> Visitor needs { std.sys.Clock } {
     let seconds = now.saturating_sub(v.seen).to_f64() / 1_000_000_000.0
     v.asks.fill(seconds)
     v.boards.fill(seconds)
+    v.remarks.fill(seconds)
     v.shows.fill(seconds)
     v.stirs.fill(seconds)
     v.bytes.fill(seconds)
@@ -163,6 +174,15 @@ priv fn Book.show(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
     let v = b.visitor(who)
     let good = v.shows.left >= 1.0 && v.bytes.left > 0.0 && v.passed.left > 0.0
     if good { v.shows.left -= 1.0 }
+    b.put(who, move v)
+    good
+}
+
+priv fn Book.remark(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
+    let v = b.visitor(who)
+    // It goes to everybody on the board, so what may be passed on in a day counts as well.
+    let good = v.remarks.left >= 1.0 && v.passed.left > 0.0
+    if good { v.remarks.left -= 1.0 }
     b.put(who, move v)
     good
 }
@@ -263,6 +283,14 @@ priv fn Book.why_no_board(mut b: Book, who: str) -> Wait needs { std.sys.Clock }
     b.put(who, move v)
     if wait == 0 { return b.why(who) }
     Wait { text: "Many shared boards were begun from your internet connection in a short time. You can begin the next one ${in_about(wait)}.", seconds: wait }
+}
+
+priv fn Book.why_no_remark(mut b: Book, who: str) -> Wait needs { std.sys.Clock } {
+    let v = b.visitor(who)
+    let wait = v.remarks.wait(1.0)
+    b.put(who, move v)
+    if wait == 0 { return b.why(who) }
+    Wait { text: "Many comments came from your internet connection in a short time. The next one goes ${in_about(wait)}.", seconds: wait }
 }
 
 priv fn until_midnight() -> u64 needs { std.sys.Clock } { ((DAY_NS - std.sys.Clock.wall().ns % DAY_NS) / 1_000_000_000).to_u64() + 1 }
@@ -394,6 +422,20 @@ test "a whole class behind one address can draw at the same time" {
             // Each of 30 opens the page, which takes about 25 requests, and then points on one of three boards.
             for _ in 0..750 { assert Gate.may_ask("school") }
             for k in 0..900 { assert Gate.may_show("school") && Gate.may_stir("point", "board ${k % 3}") }
+        }
+    }
+}
+
+test "comments have a limit of their own, and say so" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        provide { Gate.Disk("data") } {
+            for _ in 0..120 { assert Gate.may_remark("a") }
+            assert !Gate.may_remark("a") && Gate.may_remark("b") && Gate.may_ask("a") && Gate.may_show("a")
+            let wait = Gate.why_no_remark("a")
+            assert wait.text.contains("Many comments came from your internet connection") && wait.seconds == 5
+            // What goes to others on boards in a day holds for comments too.
+            Gate.passed_on("b", OWN_PASSED.to_u64())
+            assert !Gate.may_remark("b") && Gate.why_no_remark("b").text.contains("sent as much to shared boards")
         }
     }
 }

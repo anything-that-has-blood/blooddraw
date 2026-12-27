@@ -134,6 +134,48 @@ html:not([data-ready]) .chrome { visibility: hidden; }
 @media (hover: none) { #library-items .icon { opacity: 1; } }
 #library footer { display: flex; flex-wrap: wrap; }
 
+/* Comments. A pin points at its place with its lower left corner, and is as large at every zoom. */
+#pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.pin { position: absolute; left: 0; top: -32px; display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 0; border: 2px solid var(--card); border-radius: 50% 50% 50% 3px; background: var(--soft); color: #fff; font-size: 14px; font-weight: 700; line-height: 1; box-shadow: var(--shadow); pointer-events: auto; touch-action: none; }
+@media (hover: hover) { button.pin:not(:disabled):hover { background: var(--soft); filter: brightness(1.15); } }
+.pin.new { background: var(--main); color: var(--main-ink); pointer-events: none; }
+.pin.open { outline: 2px solid var(--main); outline-offset: 1px; z-index: 1; }
+.pin.done:not(.open) { opacity: 0.55; }
+.pin svg { width: 16px; height: 16px; stroke-width: 2.6; }
+#pins.passive .pin { pointer-events: none; }
+.zen #pins { display: none; }
+#comments-button { position: relative; }
+/* The name of the drawing keeps its room. The menu has these two as well. */
+@media (max-width: 1140px) { #comments-button:not([hidden]) ~ :is([data-page="export"], [data-page="agent"]) { display: none; } }
+#comments-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--main); color: var(--main-ink); font-size: 11px; font-weight: 700; line-height: 16px; }
+#comment { position: fixed; z-index: 1; width: 300px; max-height: min(440px, calc(100dvh - 130px)); display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow), 0 10px 30px rgb(0 0 0 / 0.12); }
+#comment > header { display: flex; align-items: center; gap: 2px; margin-right: -4px; }
+#comment h2, #comments h2 { flex: 1; font-size: 15px; }
+#comment-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; list-style: none; margin: 0; padding: 0; }
+#comment-list li + li { margin-top: 12px; }
+#comment-list .who { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+#comment-list .face, #comments-list .face { flex: none; width: 24px; height: 24px; margin: 0; border: 0; font-size: 12px; }
+#comment-list b, #comments-list b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+#comment-list time { flex: none; color: var(--soft); font-size: 12px; }
+#comment-list .icon { width: 28px; min-height: 28px; margin-left: auto; color: var(--soft); }
+#comment-list .icon svg { width: 15px; height: 15px; }
+#comment-list p { margin: 2px 0 0 32px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+#comment-list .gone { color: var(--soft); }
+#comment-form { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+#comment textarea { width: 100%; max-height: 160px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: none; color: inherit; font: inherit; resize: none; field-sizing: content; min-height: 58px; -webkit-user-select: text; user-select: text; }
+#comments { position: fixed; right: var(--gap); top: calc(max(12px, env(safe-area-inset-top)) + 56px); bottom: max(12px, env(safe-area-inset-bottom)); width: 264px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+#comments > header { display: flex; align-items: center; }
+#comments p { margin: 0; color: var(--soft); }
+#comments-list { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: thin; margin: 0 -6px; }
+#comments-list .row { display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px; width: 100%; padding: 8px 6px; text-align: left; white-space: normal; }
+#comments-list .row > span:last-child { min-width: 0; flex: 1; }
+#comments-list .row.done { opacity: 0.65; }
+#comments-list b { display: block; }
+#comments-list .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; unicode-bidi: isolate; }
+#comments-list small { color: var(--soft); font-size: 12px; }
+#comments label { display: flex; align-items: center; gap: 8px; min-height: 30px; cursor: pointer; }
+#comments input { width: 18px; height: 18px; margin: 0; accent-color: var(--main); }
+
 #find { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 56px); right: var(--gap); display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); }
 #find input { width: 170px; border: 0; background: none; height: 36px; outline: 0; -webkit-user-select: text; user-select: text; }
 #find-count { color: var(--soft); font-size: 12px; min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -282,6 +324,12 @@ dialog .row.end { justify-content: flex-end; }
   #sidebar { left: 0; top: 0; bottom: 0; width: min(330px, 86vw); z-index: 6; border-radius: 0 14px 14px 0; padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
   #side-shade:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 5; background: rgb(24 18 16 / 0.35); }
   #library { left: 8px; right: 8px; width: auto; top: auto; height: 50dvh; }
+  #comments { left: 8px; right: 8px; width: auto; top: auto; height: 50dvh; }
+  /* The keyboard comes from below, so this stays at the top. */
+  #comment { left: 8px; right: 8px; top: calc(max(12px, env(safe-area-inset-top)) + 56px); width: auto; max-height: 42dvh; }
+  #comment textarea { font-size: 16px; max-height: 96px; }
+  .pin { top: -36px; width: 36px; height: 36px; }
+  .pin.open { outline-width: 3px; }
   #export-body { grid-template-columns: 1fr; }
   #export-view { height: 30dvh; }
   #export-view canvas { max-height: calc(30dvh - 22px); }

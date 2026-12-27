@@ -1,0 +1,213 @@
+/// Comments on a shared board: each person has a browser of their own, and the real server is between them.
+namespace checks
+
+pub fn comments(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_server(port, data.path())?
+    defer server.abort()
+    p.url = "http://127.0.0.1:$port/"
+    p.go()?
+    p.box("r", 500, 300)?
+    // Alone there is nobody to comment for, and that is said.
+    let offered = p.shows("#tools [data-do=comment]")? || p.shows("#comments-button")?
+    p.ok("no comments on a drawing that is not shared", !offered)
+    p.key("c")?
+    p.until("c says why not", "document.getElementById('note').textContent.includes('Comments are for shared boards')&&!!document.querySelector('#note button')")?
+    let (edit, view) = p.share()?
+    p.press("#share-dialog [data-close]")?
+    p.until("the tool is there", "!document.querySelector('#tools [data-do=comment]').hidden")?
+    let b = p.someone_else(edit)?
+    let r = try talk(mut p, mut b, view)
+    p.right += b.right
+    p.wrong += b.wrong
+    b.leave()
+    if r is .Err(e) { fail e }
+}
+
+/// Where the pin with this number points, in the window.
+priv fn Page.pin(mut p: Page, n: u64) -> (f64, f64) needs { Web } fails { Broken } {
+    p.calm()?
+    let at = p.get<Vec<f64>>("(e=>{const r=e.getBoundingClientRect();return [r.left,r.bottom,r.width]})(document.querySelector('#pins .pin[data-thread=\"$n\"]'))")?
+    (at[0], at[1])
+}
+
+priv fn Page.pin_is(mut p: Page, name: str, n: u64, x: f64, y: f64) needs { Web, std.sys.Stdio } fails { Broken } {
+    let at = p.pin(n)?
+    p.ok("$name: ${at.0}, ${at.1}", near(at.0, x, 1.5) && near(at.1, y, 1.5))
+}
+
+priv fn talk(mut a: Page, mut b: Page, view: str) needs { Room } fails { Broken } {
+    b.until("b is asked for a name", "document.getElementById('join-dialog').open")?
+    b.write("Ben")?
+    b.key("Enter")?
+    b.until("b is there", "!document.querySelector('#tools [data-do=comment]').hidden")?
+    b.has("b sees the shape", 1)?
+
+    // Within the outline is enough, although nothing fills it.
+    a.key("Escape")?
+    a.key("c")?
+    a.click((560, 345))?
+    a.until("a place to write", "!document.getElementById('comment').hidden&&document.activeElement.id==='comment-text'")?
+    a.write("Is <img src=x onerror=alert(1)> right?")?
+    a.shot("t30_new")?
+    a.key("Enter")?
+    a.until("a is asked for a name", "document.getElementById('question').open")?
+    a.write("Ada")?
+    a.key("Enter")?
+    a.until("a has a pin", "document.querySelectorAll('#pins .pin:not(.new)').length===1&&document.getElementById('comment').hidden")?
+    b.until("b sees it at once", "document.querySelector('#pins .pin')?.textContent==='A'")?
+    a.pin_is("the pin is where a clicked", 1, 560.0, 345.0)?
+    // The window of b begins with the shape in its middle.
+    b.pin_is("and for b as well", 1, 720.0, 450.0)?
+    let count = a.shapes()?.len()
+    a.ok("a comment is no part of the drawing", count == 1 && !a.file()?.contains("onerror"))
+
+    // It goes along with the shape, also for others, and is as large as before after zooming.
+    a.key("Escape")?
+    a.drag([(500, 320), (600, 420)])?
+    a.pin_is("the pin moves with its shape", 1, 660.0, 445.0)?
+    b.until("b sees it move", "Math.abs(document.querySelector('#pins .pin').getBoundingClientRect().left-820)<2")?
+    a.act("zoom-in")?
+    a.calm()?
+    let size = a.get<f64>("document.querySelector('#pins .pin').getBoundingClientRect().width")?
+    a.ok("a pin is as large after zooming", near(size, 32.0, 0.1))
+    a.act("zoom-reset")?
+
+    // Reading, and what others wrote is only text.
+    b.press("#pins .pin")?
+    b.until("b reads it", "document.querySelector('#comment-list p')?.textContent==='Is <img src=x onerror=alert(1)> right?'&&!document.querySelector('#comment img')")?
+    let mine = b.get<bool>("!document.querySelector('#comment-list .icon')")?
+    b.ok("b cannot delete what a wrote", mine)
+    b.press("#comment-text")?
+    b.run("document.getElementById('comment-text').focus()")?
+    b.write("Yes, it is")?
+    b.shot("t31_reply")?
+    b.key("Enter")?
+    b.until("b has replied", "document.querySelectorAll('#comment-list li').length===2")?
+    a.press("#pins .pin")?
+    a.until("a reads the reply", "document.querySelectorAll('#comment-list li').length===2&&document.querySelectorAll('#comment-list li')[1].textContent.includes('Ben')")?
+    let own = a.get<u64>("document.querySelectorAll('#comment-list .icon').length")?
+    a.ok("a can delete only its own", own == 1)
+    // What was typed and not sent is not lost.
+    a.run("document.getElementById('comment-text').focus()")?
+    a.write("Not sent yet")?
+    a.key("Escape")?
+    let away = a.hidden("#comment")?
+    a.press("#pins .pin")?
+    let kept = a.get<bool>("document.getElementById('comment-text').value==='Not sent yet'")?
+    a.ok("unsent words are kept", away && kept)
+    a.run("document.getElementById('comment-text').value=''")?
+
+    // An empty place, and the list.
+    b.key("Escape")?
+    b.key("c")?
+    b.click((900, 600))?
+    b.write("Something for here")?
+    b.key("Enter")?
+    a.until("a sees the second", "document.querySelectorAll('#pins .pin').length===2&&document.getElementById('comments-count').textContent==='2'")?
+    a.key("Escape")?
+    a.chord("C", SHIFT)?
+    a.until("the list has both", "document.querySelectorAll('#comments-list .row').length===2")?
+    a.shot("t32_list")?
+
+    // Resolved ones are out of the way, and can be shown and opened again.
+    a.press("#pins .pin")?
+    a.press("#comment-settle")?
+    a.until("a resolved it", "document.querySelectorAll('#pins .pin').length===1&&document.querySelectorAll('#comments-list .row').length===1")?
+    b.until("b too", "document.querySelectorAll('#pins .pin').length===1")?
+    a.press("#comments-done")?
+    a.until("a shows resolved ones", "document.querySelectorAll('#pins .pin.done').length===1&&document.querySelectorAll('#comments-list .row.done').length===1")?
+    a.shot("t33_resolved")?
+    a.press("#comments-list .row.done")?
+    a.until("a opens it from the list", "document.getElementById('comment-title').textContent==='Resolved'")?
+    a.press("#comment-settle")?
+    a.until("it is open again", "document.getElementById('comment-title').textContent==='Comment'")?
+    b.until("for b as well", "document.querySelectorAll('#pins .pin').length===2")?
+    // In a narrower window everything still has room.
+    a.size(900.0, 700.0, 1.0, false)?
+    a.shot("t39_narrow")?
+    a.size(1440.0, 900.0, 1.0, false)?
+    a.key("Escape")?
+    a.act("zoom-reset")?
+
+    // An agent takes the shape away: the comment stays where it was, also for whoever comes later.
+    let before = b.pin(1)?
+    let ids = a.tool("draw", "{shapes:[{type:'rectangle',text:'By an agent',x:0,y:900}]}")?
+    a.ok("an agent draws", ids.contains("ids"))
+    let id = a.get<str>("fetch('/api/board',{headers:{authorization:'Bearer '+location.pathname.slice(3)}}).then(r=>r.json()).then(b=>b.put[0].id)")?
+    let gone = a.tool("draw", "{remove:['$id']}")?
+    b.has("the shape is gone: $gone", 2)?
+    b.pin_is("the pin stays", 1, before.0, before.1)?
+    b.run("location.reload()")?
+    b.until("b is back", "document.documentElement.dataset.ready==='true'&&document.querySelectorAll('#pins .pin').length===2")?
+    b.act("zoom-reset")?
+    a.calm()?
+    // Both pins are as far apart as before, whatever the window shows.
+    let (x0, y0) = b.pin(1)?
+    let (x1, y1) = b.pin(3)?
+    b.ok("and is there after a reload: ${x1 - x0}, ${y1 - y0}", near(x1 - x0, 900.0 - before.0, 2.0) && near(y1 - y0, 600.0 - before.1, 2.0))
+
+    // Deleting one's own works after a reload too, because the browser has the key.
+    b.press("#pins .pin[data-thread='3']")?
+    b.press("#comment-list .icon")?
+    b.until("b is asked", "document.getElementById('question').open")?
+    b.press("#question-yes")?
+    b.until("it is deleted", "document.querySelectorAll('#pins .pin').length===1&&document.getElementById('comment').hidden")?
+    a.until("for a as well", "document.querySelectorAll('#pins .pin').length===1")?
+
+    let c = a.someone_else(view)?
+    let r = try reader(mut a, mut c)
+    a.right += c.right
+    a.wrong += c.wrong
+    c.leave()
+    if r is .Err(e) { fail e }
+
+    // Pictures and files have none of it.
+    let svg = a.get<bool>("fetch(location.pathname+'/drawing.svg').then(async r=>[r.status,await r.text()]).then(([s,t])=>s===200&&t.startsWith('<svg')&&!t.includes('onerror')&&!t.includes('Yes, it is'))")?
+    a.ok("exports have no comments", svg)
+}
+
+/// Whoever may only look can read, and nothing else.
+priv fn reader(mut a: Page, mut c: Page) needs { Room } fails { Broken } {
+    c.until("c is asked for a name", "document.getElementById('join-dialog').open")?
+    c.key("Enter")?
+    c.until("c sees the pin", "document.querySelectorAll('#pins .pin').length===1")?
+    c.key("c")?
+    c.click((300, 700))?
+    let nothing = c.hidden("#comment")? && !c.shows("#tools [data-do=comment]")?
+    c.ok("c cannot begin a comment", nothing)
+    c.press("#pins .pin")?
+    c.until("c reads", "document.querySelectorAll('#comment-list li').length===2")?
+    let only = c.hidden("#comment-form")? && c.hidden("#comment-settle")? && c.count("#comment-list .icon")? == 0
+    c.ok("c can only read", only)
+    c.shot("t34_reader")?
+    // On a phone, in the dark.
+    c.size(390.0, 844.0, 2.0, true)?
+    c.act("dark")?
+    c.calm()?
+    c.shot("t35_phone_reader")?
+    a.press("#pins .pin")?
+    a.size(390.0, 844.0, 2.0, true)?
+    a.act("zoom-fit")?
+    a.shot("t36_phone")?
+    a.press("#comment-close")?
+    a.press("#more-button")?
+    let there = a.shows("#more-menu [data-do=comment]")?
+    a.ok("the tool is in the menu on a phone", there)
+    a.press("#more-menu [data-do=comment]")?
+    let _ = a.cmd("Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":200,\"y\":600}]}")?
+    let _ = a.cmd("Input.dispatchTouchEvent", "{\"type\":\"touchEnd\",\"touchPoints\":[]}")?
+    a.until("a tap begins a comment", "!document.getElementById('comment').hidden&&document.getElementById('comment-title').textContent==='New comment'")?
+    a.write("From a phone")?
+    a.shot("t37_phone_new")?
+    a.press("#comment-send")?
+    a.until("it is there", "document.querySelectorAll('#pins .pin').length===2")?
+    c.until("and for c", "document.querySelectorAll('#pins .pin').length===2")?
+    a.press("#menu-button")?
+    a.press("#main-menu [data-page=comments]")?
+    a.until("the list on a phone", "document.querySelectorAll('#comments-list .row').length===2")?
+    a.shot("t38_phone_list")?
+    a.press("#comments [data-page=comments]")?
+}

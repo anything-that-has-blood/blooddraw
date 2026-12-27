@@ -353,6 +353,8 @@ pub struct World {
 
     /// Whether others draw here too, and what they know of it. See `share.blood`.
     pub shared: bool = false
+    /// Whether there are comments here, and whether this one may write them. See `pins.blood`.
+    pub comments: u32 = 0
     pub share_by: u32 = 0
     pub batch: u32 = 0
     pub marks: [Known; 12000] = [Known {}; 12000]
