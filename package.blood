@@ -1,0 +1,7 @@
+/// Makes `server.main` a program of its own: the command line lists the package `server` in its `deps`, and Blood
+/// takes the `main` of such a package only from here.
+Package {
+    name: "blooddraw.site"
+    entry: "server.main"
+    deps: [Dep { name: "server", source: .Path { path: "server" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
+}
