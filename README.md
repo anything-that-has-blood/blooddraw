@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/anything-that-has-blood/blooddraw.svg)](https://bloodpkg.org/pkg/anything-that-has-blood/blooddraw/)
+
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
