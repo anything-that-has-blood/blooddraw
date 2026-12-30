@@ -5,7 +5,7 @@ pub const USUAL_SIZE: f64 = 2400.0
 pub const MOST_SIZE: f64 = 12000.0
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let given = std.os.args()
         if given.len() == 0 || given[0] == "--help" || given[0] == "-h" {
             say(help())
@@ -53,7 +53,7 @@ priv fn new_world() -> Vec<blooddraw.World> {
     one
 }
 
-priv fn run(command: str, args: Args) needs { std.sys.Host, http.Client } fails { Oops } {
+priv fn run(command: str, args: Args) needs { std.sys.Host, std.tasks.Tasks, http.Client } fails { Oops } {
     let site = site_folder()?
     let fonts = server.read_fonts("$site/fonts")
     let one = new_world()
@@ -66,7 +66,7 @@ priv fn prepare(mut w: blooddraw.World, fonts: server.Fonts) needs { std.sys.Clo
     fonts.teach(mut w)
 }
 
-priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
+priv fn work(command: str, args: Args, site: str, fonts: server.Fonts, mut w: blooddraw.World) needs { std.sys.Host, std.tasks.Tasks, http.Client } fails { Oops } {
     match command {
         "draw" => {
             let request = read_request(args)?

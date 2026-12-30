@@ -68,14 +68,32 @@ priv fn forget(secret: str) needs { server.Boards } {
     server.Boards.remove(pass) ?? ()
 }
 
-/// Shows an address in the browser, a moment later, so that the server is there by then.
+/// Shows an address in the browser. The program that does it goes on by itself, also when this one ends.
 pub fn browse(address: str) needs { std.sys.Process } {
-    // The address is handed over as a word of its own, so that the shell reads nothing in it.
-    let argv: Vec<Vec<str>> = [["sh", "-c", "(sleep 0.4; open \"$$1\" || xdg-open \"$$1\") >/dev/null 2>&1 &", "sh", address.clone()]]
-    let _ = try std.sys.run_argvs(argv, 1)
+    let command = std.sys.command(if std.os.target() is .MacOs { "open" } else { "xdg-open" })
+    command.args = [address.clone()]
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = std.sys.spawn_io(command, options) catch { _ => return }
+    if move std.sys.IoChild.detach(move child) is .Err(kept) {
+        let std.sys.IoDetachError { child, .. } = move kept
+        std.sys.IoChild.abort(move child)
+    }
 }
 
-pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host, http.Client } fails { Oops } {
+/// Serves, and shows the address in the browser a moment later, so that the server is there by then.
+priv fn serve_and_show(port: u16, address: str, quiet: bool) needs { std.sys.Host, std.tasks.Tasks, bl.Log, bl.Web, http.SseHub } fails { std.sys.IoError, http.RouteConflict } {
+    if quiet { return serve(port)? }
+    scope {
+        let shown = fork {
+            std.sys.Clock.sleep(std.time.millis(400))
+            browse(address)
+        }
+        defer std.tasks.Task.join_ok<()>(move shown)
+        serve(port)?
+    }
+}
+
+pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host, std.tasks.Tasks, http.Client } fails { Oops } {
     let target = if args.words.len() > 0 { args.words[0].clone() } else { "" }
     let quiet = args.has("no-browser")
     let there = link_in(target)
@@ -109,8 +127,7 @@ pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host,
         provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), server.Welcome, bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
             if target == "" {
                 std.sys.Stdio.eprintln("Blooddraw is at $home\nStop it with Ctrl+C.")
-                if !quiet { browse(home) }
-                provide { server.App(site) } { serve(port)? }
+                provide { server.App(site) } { serve_and_show(port, home, quiet)? }
             } else {
                 let note = note_of(target)?
                 // What was left when the last one could not end as it should.
@@ -126,8 +143,7 @@ pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host,
                 // Whoever opens it here is not asked for a name.
                 let own_address = "$address?own"
                 std.sys.Stdio.eprintln("$target is open at $own_address\nIt is saved as you draw. Stop with Ctrl+C.")
-                if !quiet { browse(own_address) }
-                let ended: Option<()> = try { provide { Saving(pass.board.clone(), path) } { provide { server.App(site) } { serve(port)? } } }
+                let ended: Option<()> = try { provide { Saving(pass.board.clone(), path) } { provide { server.App(site) } { serve_and_show(port, own_address, quiet)? } } }
                 std.sys.Fs.remove(note) ?? ()
                 server.Boards.remove(pass) ?? ()
                 if ended.is_none() { fail oops("Blooddraw cannot run at port $port.") }
