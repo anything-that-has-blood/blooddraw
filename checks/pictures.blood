@@ -7,7 +7,7 @@ priv struct Part { x: f64, y: f64, width: f64, height: f64, scale: f64 }
 priv fn Page.example(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
     let text = std.sys.Fs.read_text("docs/example.blooddraw") ?? fail Broken { why: "cannot read docs/example.blooddraw" }
     let _ = p.cmd("Emulation.setScrollbarsHidden", "{\"hidden\":true}")?
-    p.drop_file(quote(text), "Allotment.blooddraw", "")?
+    p.drop_file(quote(text), "Pizza app.blooddraw", "")?
     p.calm()?
     p.key("Escape")?
     p.act("zoom-fit")?
@@ -19,10 +19,10 @@ priv fn Page.for_docs(mut p: Page, name: str, clip: str) needs { Web, std.sys.Fs
     p.picture("docs/$name.png", clip)?
 }
 
-/// Picks the first box of the example, which is fitted into the middle of the page.
+/// Picks the box "Orders" of the example, which is fitted into the middle of the page.
 priv fn Page.pick_first(mut p: Page) needs { Web } fails { Broken } {
     let zoom = p.get<f64>("parseInt(document.getElementById('zoom').textContent)/100")?
-    p.click(((720.0 + (75.0 - 450.0) * zoom).to_i64(), (430.0 + (85.0 - 260.0) * zoom).to_i64()))?
+    p.click(((720.0 + (380.0 - 450.0) * zoom).to_i64(), (430.0 + (85.0 - 260.0) * zoom).to_i64()))?
 }
 
 pub fn board(mut p: Page) needs { Web, std.sys.Fs } fails { Broken } {
@@ -70,10 +70,10 @@ pub fn people(mut p: Page) needs { Room } fails { Broken } {
     p.write("Sam")?
     p.key("Enter")?
     p.until("it has a name", "document.querySelector('#me .called').textContent==='Sam'")?
-    let bees = "{id:'s900001',type:'ellipse',x:318,y:228,width:86,height:76,z:900,seed:7,strokeColor:'#e8590c',backgroundColor:'#ffec99',fillStyle:'hachure',strokeWidth:2,roughness:1}"
-    p.somebody("{id:9,name:'Maya',x:408,y:306,draws:true,put:[$bees]}")?
-    p.somebody("{id:10,name:'Tom',x:190,y:330}")?
-    p.somebody("{id:12,name:'Claude',agent:true,x:445,y:84}")?
+    let shape = "{id:'s900001',type:'rectangle',x:720,y:415,width:160,height:75,z:900,seed:7,strokeColor:'#0c8599',backgroundColor:'#99e9f2',fillStyle:'hachure',strokeWidth:2,roughness:1}"
+    p.somebody("{id:9,name:'Maya',x:884,y:494,draws:true,put:[$shape]}")?
+    p.somebody("{id:10,name:'Tom',x:602,y:452}")?
+    p.somebody("{id:12,name:'Claude',agent:true,x:606,y:176}")?
     p.until("they are there", "document.querySelectorAll('#people .face').length===3")?
     p.for_docs("together", "")?
 }

@@ -11,7 +11,7 @@ People and AI agents draw on the same boards. People open the link above. Agents
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/dark.png">
-  <img src="docs/board.png" alt="A plan of an allotment drawn in Blooddraw. The tomato bed is selected and its style panel is open.">
+  <img src="docs/board.png" alt="A sketch of a pizza app drawn in Blooddraw: the phone screen, and the way of an order to the rider. One box is selected and its style panel is open.">
 </picture>
 
 Drawings are saved in your browser, and uploaded only when you share them. After the first visit it works offline. The sidebar lists them: shared boards, those only on this device, and archived ones, which can be brought back for 30 days before they are deleted. Press `?` in the app for help and the keyboard shortcuts.
@@ -22,7 +22,7 @@ Drawings are saved in your browser, and uploaded only when you share them. After
 
 The first time you open a shared board, it asks for your name. Everyone who has the board open sees who else is there, where they point, and what they draw while they are still drawing it. Click a face at the top to go to that person, and your own name beside them to change it. Agents and the command line show up under their names too. The server passes names and pointers on and keeps none of it.
 
-<img src="docs/together.png" alt="The plan as a shared board. Sam sees Maya draw a new bed, and the pointers of Tom and of the agent Claude are there with their names.">
+<img src="docs/together.png" alt="The sketch as a shared board. Sam sees Maya draw a new box, and the pointers of Tom and of the agent Claude are there with their names.">
 
 ### Comments
 
@@ -80,7 +80,7 @@ Save a drawing as a file, or export it as PNG or SVG. An exported image can hold
 
 The tools move to the bottom. Drag with one finger to draw and pinch to zoom.
 
-<img src="docs/phone.png" width="260" alt="The same plan on a phone">
+<img src="docs/phone.png" width="260" alt="The same sketch on a phone">
 
 ## Building
 
