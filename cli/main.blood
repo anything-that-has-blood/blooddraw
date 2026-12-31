@@ -24,7 +24,7 @@ pub fn main() -> u8 {
             } else {
                 if help_for(given[0]).is_none() { fail oops("There is no command ${given[0]}. See: blooddraw help") }
                 // Boards on this computer are reached without encryption, and only those.
-                provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { run(given[0], args)? }
+                provide { tls.Unaudited, http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } { run(given[0], args)? }
             }
         }
         if worked is .Err(e) {

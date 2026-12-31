@@ -104,7 +104,7 @@ priv fn view_of(name: str) -> View {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.Tasks = std.tasks.PoolTasks } {
+    provide { std.sys.Host, http.LiteralLookup, tls.Disabled, std.tasks.Tasks = std.tasks.PoolTasks } {
         let args = std.os.args()
         let good = try { args.len() == 1 && group(args[0], view_of(args[0]))? } catch {
             std.sys.IoError { path, .. } => { say("cannot use $path"); false },

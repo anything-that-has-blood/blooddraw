@@ -4,13 +4,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 # The install script, and the archive that it downloads, must match these checksums.
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
-      amd64) sum=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 ;; \
-      arm64) sum=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870 ;; \
+      amd64) sum=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b ;; \
+      arm64) sum=657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce ;; \
     esac; \
-    curl -fsSL -o /tmp/install.sh https://github.com/anomalyco/blood/raw/v0.0.26/tools/install/install.sh; \
-    echo "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3  /tmp/install.sh" | sha256sum -c -; \
-    sh /tmp/install.sh --version 0.0.26; \
-    test "$(cat /root/.blood/toolchains/v0.0.26/.archive-sha256)" = "$sum"
+    curl -fsSL -o /tmp/install.sh https://github.com/anomalyco/blood/raw/v0.0.28/tools/install/install.sh; \
+    echo "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251  /tmp/install.sh" | sha256sum -c -; \
+    sh /tmp/install.sh --version 0.0.28; \
+    test "$(cat /root/.blood/toolchains/v0.0.28/.archive-sha256)" = "$sum"
 ENV PATH="/root/.blood/bin:$PATH"
 WORKDIR /src
 COPY . .

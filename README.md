@@ -95,7 +95,7 @@ The drawing code in `app/` is written in Blood and compiles to WebAssembly. The 
 ./release.sh 1.0.0        # publish the command-line tool
 ```
 
-You need the Blood compiler, version 0.0.26. `check.sh` also needs Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
+You need the Blood compiler, version 0.0.28. `check.sh` also needs Chrome, and `coverage.sh` needs [Bloodwork](https://github.com/gothammm/bloodwork).
 
 ## Contributing
 

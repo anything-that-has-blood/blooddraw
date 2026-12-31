@@ -17,16 +17,16 @@ jobs:
           - runner: ubuntu-24.04
             name: linux-x64
             target: x86_64-unknown-linux-musl
-            sum: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+            sum: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
           - runner: ubuntu-24.04-arm
             name: linux-arm64
             target: aarch64-unknown-linux-musl
-            sum: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+            sum: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      BLOOD_VERSION: 0.0.26
-      INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+      BLOOD_VERSION: 0.0.28
+      INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
