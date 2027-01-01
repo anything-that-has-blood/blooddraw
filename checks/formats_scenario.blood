@@ -81,6 +81,12 @@ pub fn formats(mut p: Page, switch: Switch) needs { Web, std.sys.Fs, std.sys.Std
     p.calm()?
     p.run("navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>1)")?
     p.calm()?
+
+    // A new version that takes over while the page loads breaks off what the old one was fetching.
+    let _ = p.cmd("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quote(BREAK_OFF_ONCE)}}")?
+    p.go()?
+    let again = p.get<bool>("sessionStorage.length===2&&document.documentElement.dataset.ready==='true'&&document.getElementById('problem').hidden")?
+    p.ok("starts when a file is broken off once", again)
     let _ = p.cmd("Network.enable", "{}")?
     switch.off()
     let reached = p.get<bool>("fetch('/none-'+Date.now(),{cache:'no-store'}).then(()=>true,()=>false)")?
@@ -92,3 +98,6 @@ pub fn formats(mut p: Page, switch: Switch) needs { Web, std.sys.Fs, std.sys.Std
     p.ok("drawing offline", (last(e)?.text.clone() ?? "") == "Kept offline")
     p.shot("t6_offline")?
 }
+
+/// Breaks off the first request for each file that the start waits for.
+priv const BREAK_OFF_ONCE: str = "(()=>{const real=window.fetch;window.fetch=(what,...more)=>{const file=String(what).split('?')[0];if(!['/blooddraw.wasm','/icons.svg'].includes(file)||sessionStorage.getItem(file))return real(what,...more);sessionStorage.setItem(file,1);return Promise.reject(new TypeError('Load failed'))}})()"

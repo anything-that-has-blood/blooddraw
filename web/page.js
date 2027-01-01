@@ -24,8 +24,16 @@ function broken(error) {
   throw error;
 }
 
+// A file can break off: a phone that changes networks, or a new version that takes over from the one that was fetching it.
+async function patient(get) {
+  for (const pause of [200, 1000, 3000]) {
+    try { return await get(); } catch { await new Promise((done) => setTimeout(done, pause)); }
+  }
+  return get();
+}
+
 try {
-  const [tool, icons] = await Promise.all([load(), fetch("/icons.svg").then((r) => r.text())]);
+  const [tool, icons] = await Promise.all([patient(load), patient(() => fetch("/icons.svg").then((r) => r.text()))]);
   $("icons").innerHTML = icons;
   app.tool = new Proxy(tool, { get: (t, name) => (...all) => { try { return t[name](...all); } catch (e) { broken(e); } } });
   app.commands = tool.commands();
