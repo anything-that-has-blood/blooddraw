@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      BLOOD_VERSION: 0.0.28
-      # The install script at tag v0.0.28, and the Linux x86-64 archive it downloads.
-      INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
-      ARCHIVE_SHA256: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+      BLOOD_VERSION: 0.0.30
+      # The install script at tag v0.0.30, and the Linux x86-64 archive it downloads.
+      INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
+      ARCHIVE_SHA256: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
       CHROME: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

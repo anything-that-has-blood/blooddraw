@@ -26,7 +26,7 @@ For AI agents that change this repository, and useful to people too. To draw on 
 
 ## Build and test
 
-You need Blood 0.0.28, the version in `.github/workflows/check.yml`, and Chrome. On Linux you also need clang 19.
+You need Blood 0.0.30, the version in `.github/workflows/check.yml`, and Chrome. On Linux you also need clang 19.
 
 ```sh
 blood pkg fetch           # once
