@@ -59,7 +59,6 @@ export function buildAccount(app, { refusal, back }) {
   function show() {
     document.body.classList.toggle("accounts", me.accounts);
     document.body.classList.toggle("logged-in", isIn());
-    $("login").hidden = !me.accounts || isIn();
     news();
   }
 

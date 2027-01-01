@@ -44,7 +44,7 @@ priv fn Page.on_phone(mut p: Page, shot: str, what: str) needs { Web, std.sys.Fs
 }
 
 priv fn ada(mut p: Page) needs { Room } fails { Broken } {
-    p.until("a login is offered", "!document.getElementById('login').hidden&&document.getElementById('me').hidden")?
+    p.until("nobody is logged in", "document.body.matches('.accounts:not(.logged-in)')&&document.getElementById('me').hidden")?
     p.box("r", 500, 300)?
     p.press("[data-page=share]")?
     p.opens("share-dialog")?
@@ -169,7 +169,7 @@ priv fn ending(mut p: Page) needs { Room } fails { Broken } {
     p.press("#me")?
     p.opens("usage-dialog")?
     p.press("#usage-logout")?
-    p.until("logged out", "$READY&&!document.getElementById('login').hidden&&document.getElementById('me').hidden")?
+    p.until("logged out", "$READY&&document.body.matches('.accounts:not(.logged-in)')&&document.getElementById('me').hidden")?
     // Where agents send somebody who has no token.
     p.run("location.assign('/#usage')")?
     p.opens("usage-dialog")?
@@ -182,6 +182,6 @@ priv fn ending(mut p: Page) needs { Room } fails { Broken } {
     p.press("#usage-delete")?
     p.opens("question")?
     p.press("#question-yes")?
-    p.until("the account is gone", "$READY&&!document.getElementById('login').hidden")?
+    p.until("the account is gone", "$READY&&document.body.matches('.accounts:not(.logged-in)')")?
     p.shot("t40_logged_out")?
 }
