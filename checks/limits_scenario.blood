@@ -24,6 +24,8 @@ pub fn limits(mut p: Page) needs { Room } fails { Broken } {
 /// One change is refused, and goes out later without a new connection.
 priv fn slowed(mut p: Page) needs { Room } fails { Broken } {
     p.go()?
+    // Fly.io adds about 14 headers to the 20 of a browser. More than 32 were too many once.
+    p.until("a request with many headers gets through", "fetch('/health',{headers:Object.fromEntries(Array.from({length:40},(_,i)=>['x-more-'+i,'1']))}).then(r=>r.status===200)")?
     p.box("r", 500, 300)?
     let links = p.share()?
     p.press("#share-dialog [data-close]") ?? ()
