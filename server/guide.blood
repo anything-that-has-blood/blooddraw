@@ -6,7 +6,7 @@ namespace server
 
 const AGENTS: str = r#"# Blooddraw, for AI agents
 
-Blooddraw is a whiteboard for hand-drawn diagrams. People and agents draw on the same board and see each other's changes live. No account and no key is needed.
+Blooddraw is a whiteboard for hand-drawn diagrams. People and agents draw on the same board and see each other's changes live. NO_KEY
 
 You reach a board the way a person does:
 
@@ -76,10 +76,23 @@ All tools with everything they take:
 - Every change is there at once for everybody who has the board open.
 "#
 
-priv fn guide(req: bl.Req) -> bl.Resp {
+const FREE: str = "No account and no key is needed."
+const KEYED: str = "Looking at a board needs only its link. To draw or to use any tool, you need the token of the person's account, which begins with `bl_`. The person logs in at HOME/#usage and creates it once; it works for all their agents, and 3 at a time. An agent counts for 15 minutes after its last use. Where it says TOKEN below, put that token. If you do not have it, ask the person. It is a secret: never write it on a board or into a file that others see."
+
+/// With accounts, each way of connecting has the token in it.
+priv fn with_token(text: str) -> str {
+    text.replace("NO_KEY", KEYED)
+        .replace("--scope user blooddraw HOME/mcp`", "--scope user blooddraw HOME/mcp --header \"Authorization: Bearer TOKEN\"`")
+        .replace("- Codex: `codex mcp add blooddraw --url HOME/mcp`", "- Codex, in ~/.codex/config.toml: `[mcp_servers.blooddraw]` with `url = \"HOME/mcp\"` and `http_headers = { Authorization = \"Bearer TOKEN\" }`")
+        .replace("\"url\":\"HOME/mcp\"}", "\"url\":\"HOME/mcp\",\"headers\":{\"Authorization\":\"Bearer TOKEN\"}}")
+        .replace("with that address and no sign-in.", "with that address and the header `Authorization: Bearer TOKEN`. Where only an address fits, use HOME/mcp/TOKEN and no sign-in.")
+        .replace("-H 'content-type: application/json'", "-H 'authorization: Bearer TOKEN' -H 'content-type: application/json'")
+}
+
+priv fn guide(req: bl.Req) -> bl.Resp needs { Accounts } {
     let home = home_of(req)
     let link = if req.path.starts_with("/b/") && is_secret(req.path[3..]) { "$home${req.path}" } else { "$home/b/SECRET" }
-    let text = AGENTS.replace("\"BOARD\"", "\"$link\"").replace("HOME", home)
+    let text = (if Accounts.on() { with_token(AGENTS) } else { AGENTS.replace("NO_KEY", FREE) }).replace("\"BOARD\"", "\"$link\"").replace("HOME", home)
     bl.Resp { body: text }.with_header("content-type", "text/plain; charset=utf-8").with_header("cache-control", "no-store").with_header("vary", "accept").with_header("x-robots-tag", "noindex")
 }
 

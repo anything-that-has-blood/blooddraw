@@ -17,7 +17,7 @@ const COMMANDS: [(str, str, str); 9] = [
     ("export", "BOARD -o FILE", "Save as .png, .svg or .blooddraw.\n    --size N      a PNG that is N points wide or high (2400)\n    --part X,Y,W,H  only this part, in a PNG\n    --dark        as it looks in the dark theme
     --editable    keep the drawing inside the PNG or SVG, so that Blooddraw can open it again"),
     ("open", "[BOARD]", "Open a file, a link or an empty board in the browser. It runs on this computer.\nA file is saved as you draw, and commands that draw on it show up live.\n    --port N      the port to use (4747)\n    --no-browser  only tell the address"),
-    ("share", "[FILE]", "Put a file, or an empty board, online for others, and print its links.\n    --name NAME   what the board is called"),
+    ("share", "[FILE]", "Put a file, or an empty board, online for others, and print its links.\nThe server needs the token of your account, in BLOODDRAW_TOKEN. Create it in the app, under Usage.\n    --name NAME   what the board is called"),
     ("theme", "[NAME]", "Choose how shapes look in all drawings from now on. Without a name, list the themes.\nFields after it change it: color, background, fill, dash, font, strokeWidth, roughness. For example: blooddraw theme neat color=teal\nblooddraw theme none forgets it."),
     ("mcp", "", "Serve agents on this computer by the Model Context Protocol, over the input and output.\nClaude Code: claude mcp add --scope user blooddraw -- blooddraw mcp"),
     ("version", "", "Print the version."),

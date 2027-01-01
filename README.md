@@ -18,7 +18,9 @@ Drawings are saved in your browser, and uploaded only when you share them. After
 
 ## Drawing together
 
-**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board, without an account, and sees changes as they happen. Up to 30 people can have a board open at the same time. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
+**Share** uploads the drawing to the server and gives you links: one to edit and one to only view. A board has an address of its own, such as `/b/…`, which stays in the address bar: it is the link that you opened, and allows whoever gets it the same as you. Whoever has a link can open the board and sees changes as they happen, without an account. Up to 30 people can have a board open at the same time. You can make new links at any time, which stops the old ones, or stop sharing, which deletes the board from the server. A shared board is also deleted when nobody has opened it for 90 days; everyone who edited it keeps a copy in their browser.
+
+To share a drawing, or to draw on a shared board, log in with Google. An account can share 20 drawings. **Usage**, in the menu, shows them with your connected agents, and there you can also stop sharing and delete the account. Boards from before there were accounts have no owner and work as before; whoever is logged in and has the link to edit can add one to their account.
 
 The first time you open a shared board, it asks for your name. Everyone who has the board open sees who else is there, where they point, and what they draw while they are still drawing it. Click a face at the top to go to that person, and your own name beside them to change it. Agents and the command line show up under their names too. The server passes names and pointers on and keeps none of it.
 
@@ -29,7 +31,7 @@ The first time you open a shared board, it asks for your name. Everyone who has 
 Press `C`, then click on a shape or an empty place, and write. A pin shows where the comment belongs. It moves with its shape, and stays where it was when the shape is deleted. Click a pin to read, reply, or mark the comment as resolved. `Shift+C` lists all comments, also the resolved ones.
 
 - Comments are only for shared boards. Whoever has the link to edit can write, resolve and reopen. With the link to only view, one can read them.
-- There are no accounts, so a name proves nothing. You can delete what you wrote, in the browser that you wrote it in: a private key there shows that it is yours.
+- Names are not checked, so a name proves nothing. You can delete what you wrote, in the browser that you wrote it in: a private key there shows that it is yours.
 - They are not part of the drawing: files, PNG and SVG exports and copies do not have them. They are deleted with the board when sharing stops.
 - They are for people. Agents and the command line do not see them, and what those change on a board leaves the comments in place.
 - A board can have 200 comments, each with up to 50 texts of 1000 letters, and 300 KB in all.
@@ -38,11 +40,13 @@ Press `C`, then click on a shape or an empty place, and write. A pin shows where
 
 An AI agent comes to a board as a person does: you give it the link, or it makes a new board and gives you the link. It cannot see which boards there are.
 
-- **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This works without any setup when the agent can run commands, because it can read [/agents.md](https://blooddraw.fly.dev/agents.md) and send plain HTTP requests.
+Agents need the token of your account. Create it under **Connect an AI agent** in the app. One token works for all your agents, and 3 can be connected at the same time: each counts for 15 minutes after its last use. The token is shown once, and the server keeps only a hash of it. Replacing it cuts off all agents that have the old one.
+
+- **On a board you have:** choose **Connect an AI agent** in the app, and paste the message it gives you into your agent. This needs no more than the token when the agent can run commands, because it can read [/agents.md](https://blooddraw.fly.dev/agents.md) and send plain HTTP requests.
 - **On new boards:** add Blooddraw to your agent once, and then ask it to draw something on a new Blooddraw board. Blooddraw is an [MCP](https://modelcontextprotocol.io) server. The app has the setup for Claude, Codex, Cursor, VS Code and others. In Claude Code it is:
 
 ```sh
-claude mcp add --transport http --scope user blooddraw https://blooddraw.fly.dev/mcp
+claude mcp add --transport http --scope user blooddraw https://blooddraw.fly.dev/mcp --header "Authorization: Bearer bl_…"
 ```
 
 One request makes a board with a drawing on it. Agents say what connects to what, and Blooddraw lays it out; they say who they are, so that you see them on the board, and they can also look at a picture of the board, export it, move things and take them away.
@@ -62,7 +66,7 @@ blooddraw open plan.blooddraw                   # the whole app, on this compute
 blooddraw share plan.blooddraw                  # puts it online and prints its links
 ```
 
-A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `blooddraw mcp` gives agents on your computer the same: `claude mcp add --scope user blooddraw -- blooddraw mcp`. `blooddraw help` lists everything. On shared boards the tool shows up as “Command line”, or as what you set in `BLOODDRAW_NAME`.
+A board is a file or the link of a shared board, and every command takes both. Files need no internet. While a file is open in the browser it is saved as you draw, and what commands draw on it shows up at once. `blooddraw mcp` gives agents on your computer the same: `claude mcp add --scope user blooddraw -- blooddraw mcp`. `blooddraw help` lists everything. On shared boards the tool shows up as “Command line”, or as what you set in `BLOODDRAW_NAME`. To share and to draw on shared boards, it needs the token of your account in `BLOODDRAW_TOKEN`, which it sends only to the server in `BLOODDRAW_SERVER`, or blooddraw.fly.dev.
 
 The connection to shared boards is encrypted by Blood's own TLS, which its authors call unaudited.
 
@@ -109,7 +113,11 @@ Fork the repository, or make a branch if you can push here, and open a pull requ
 
 ## The server
 
-`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/anything-that-has-blood/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links. So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. Whoever has to wait is told why, and until when. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://blooddraw.fly.dev/.
+`server/` is written in Blood too, with the web framework [Bloodline](https://github.com/anything-that-has-blood/bloodline). It serves the built site, keeps shared boards in files, passes changes on, and lets agents in at `/mcp`. It stores only hashes of the links.
+
+Accounts are there when the server has a Google client in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and the address that visitors see in `URL`. They are kept in `accounts.db` in the folder of the boards. Without a client, everything goes by links, and nobody logs in. To try accounts without Google, run `rehearsal`, which has a pretend one: `blood build rehearsal --release -o checks/out/rehearsal && checks/out/rehearsal 8080 data`.
+
+So that nobody can wear it out, it limits how much one visitor and one board may ask for, and what everybody together may load and store in a day. Whoever has to wait is told why, and until when. The limits are in `server/gate.blood` and `server/boards.blood`. It runs on Fly.io at https://blooddraw.fly.dev/.
 
 ```sh
 ./build.sh && blood run server.main    # http://127.0.0.1:8080

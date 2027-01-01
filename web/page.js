@@ -4,7 +4,8 @@ import { load } from "./bridge.js";
 import { prepare, play, FAMILIES } from "./paint.js";
 import { buildUi, el, icon } from "./ui.js";
 import { buildFiles } from "./files.js";
-import { buildLive, pathOf, secretIn } from "./live.js";
+import { buildAccount, comeBack } from "./account.js";
+import { buildLive, pathOf, refusal, secretIn } from "./live.js";
 import * as store from "./store.js";
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +31,7 @@ try {
   app.commands = tool.commands();
   app.pageCommands = [
     ["drawings", "ctrl+b", "My drawings", "File"], ["new", "", "New drawing", "File"], ["open", "ctrl+o", "Open file", "File"], ["save", "ctrl+s", "Save to file", "File"], ["export", "ctrl+shift+e", "Export image", "File"],
-    ["share", "", "Share", "File"], ["me", "", "Change your name", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
+    ["share", "", "Share", "File"], ["me", "", "Change your name", "File"], ["usage", "", "Usage and account", "File"], ["agent", "", "Connect an AI agent", "File"], ["library", "", "Library", "File"], ["add-library", "", "Add to library", "Edit"], ["copy-png", "shift+alt+c", "Copy as PNG", "Edit"], ["copy-svg", "", "Copy as SVG", "Edit"],
     ["palette", "ctrl+/ ctrl+shift+p", "All commands", "View"], ["find", "ctrl+f", "Find text", "View"], ["comments", "shift+c", "Show comments", "View"], ["help", "?", "Help and shortcuts", "View"],
   ].map(([id, keys, name, part]) => ({ id, keys, name, part }));
   start(app.tool);
@@ -160,10 +161,13 @@ async function start(tool) {
     if (id === "find") return openFind();
     if (id === "palette") return app.ui.palette();
     finishWords();
-    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, me: app.live.renameMe, agent: app.live.openAgent, library: app.files.toggleLibrary, comments: app.live.comments.openList, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
+    ({ drawings: () => openSide($("sidebar").hidden), new: () => newDrawing(), open: app.files.pickFile, save: app.files.save, export: app.files.openExport, share: app.live.openDialog, me: app.live.pressMe, usage: () => app.account.openUsage(), agent: app.live.openAgent, library: app.files.toggleLibrary, comments: app.live.comments.openList, "add-library": app.files.addToLibrary, "copy-png": () => app.files.copyPng(), "copy-svg": app.files.copySvg, help: app.ui.help })[id]?.();
   };
+  // Before anything reads the address.
+  const back = comeBack();
   app.ui = buildUi(app);
   app.files = buildFiles(app);
+  app.account = buildAccount(app, { refusal, back });
   app.live = buildLive(app);
 
   // ── The hand ──
@@ -437,6 +441,7 @@ async function start(tool) {
   };
   /// The browser went back or forward, or to another link.
   addEventListener("popstate", async () => {
+    if (location.hash === "#usage") { app.address(true); app.account.openUsage(); return; }
     const secret = secretIn(location), id = history.state?.id;
     travelling = true;
     let wrong = null;
@@ -622,6 +627,8 @@ async function start(tool) {
   const last = history.state?.id ?? store.choices.read("last", null);
   let first = null;
   try { first = last && await store.get("drawings", last); } catch { app.ui.note("This browser does not let Blooddraw keep drawings"); }
+  // Whether somebody may draw depends on it, so it comes before the board.
+  await app.account.load();
   const secret = secretIn(location), wrong = secret ? await app.live.openLink(secret) : null;
   if (!app.current.id) await show(first || empty());
   travelling = false;
@@ -631,4 +638,5 @@ async function start(tool) {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("/sw.js").catch(() => {});
   showDrawings();
   document.documentElement.dataset.ready = "true";
+  if (!wrong) app.account.resume();
 }

@@ -61,6 +61,7 @@
     <button class="icon wide-only" data-page="export" title="Export image"><i data-icon="download"></i></button>
     <button class="icon wide-only" data-page="agent" title="Connect an AI agent"><i data-icon="bot"></i></button>
     <button class="main" data-page="share" title="Share"><i data-icon="share-2"></i><span class="wide-only">Share</span></button>
+    <button id="login" data-page="usage" hidden>Log in</button>
     <button class="icon" id="menu-button" aria-haspopup="menu" aria-expanded="false" aria-controls="main-menu" title="Menu"><i data-icon="square-menu"></i></button>
   </div>
 </header>
@@ -92,6 +93,8 @@
 </footer>
 <button id="leave-zen" class="chrome-only" data-do="zen" hidden>Leave zen mode</button>
 <button id="leave-view" class="main" data-do="view" hidden><i data-icon="pencil"></i>Edit</button>
+
+<div id="login-bar" class="chrome" hidden><span>Log in to draw on this board</span></div>
 
 <nav id="main-menu" class="menu" role="menu" hidden></nav>
 <nav id="more-menu" class="menu" role="menu" hidden></nav>
@@ -148,12 +151,29 @@
 
 <dialog id="share-dialog" aria-labelledby="share-title">
   <header><h2 id="share-title" tabindex="-1" autofocus>Share</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="share-login" hidden>
+    <p>Log in to get a link to this drawing. Others can then watch it live, or draw on it with you.</p>
+    <div id="share-google"></div>
+    <p><small>Your drawings stay on this device until you share them. We store your name, email address and picture from Google.</small></p>
+  </div>
+  <div id="share-full" hidden>
+    <p id="share-full-about"></p>
+    <div class="row end"><button class="main" data-page="usage">Show shared drawings</button></div>
+  </div>
   <div id="share-before">
     <p>Get a link to this drawing, so that others can draw on it with you or only watch. It is uploaded to the server, and whoever has the link can open it.</p>
+    <p id="share-used" hidden></p>
+    <p id="share-wrong" class="wrong" role="alert"></p>
     <div class="row end"><button class="line" data-page="agent">Connect an AI agent</button><button class="main" id="share-begin">Create link</button></div>
   </div>
   <div id="share-after" hidden>
     <p id="share-news" role="status"></p>
+    <div id="share-free" hidden>
+      <p>This board has no owner. Add it to your account to keep control of its links.</p>
+      <p><small id="share-free-used"></small></p>
+      <p id="share-free-wrong" class="wrong" role="alert"></p>
+      <div class="row end"><button class="main" id="share-claim">Add to my account</button></div>
+    </div>
     <div id="share-edit-row">
       <label for="share-edit">Can edit<small>Draws together with you</small></label>
       <div class="row"><input id="share-edit" readonly><button class="main" id="share-edit-copy">Copy link</button></div>
@@ -187,10 +207,11 @@
 
 <dialog id="agent-dialog" aria-labelledby="agent-title">
   <header><h2 id="agent-title" tabindex="-1" autofocus>Connect an AI agent</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
-  <section>
+  <section id="agent-board">
     <h3>Draw on this board</h3>
     <div id="agent-before">
       <p>An agent opens a board by its link, as people do. Creating one uploads this drawing, and whoever has the link can open it.</p>
+      <p id="agent-wrong" class="wrong" role="alert"></p>
       <div class="row"><button class="main" id="agent-begin">Create link for an agent</button></div>
     </div>
     <div id="agent-after" hidden>
@@ -200,13 +221,60 @@
     </div>
   </section>
   <section>
-    <h3>Let your agent make new boards</h3>
+    <h3 id="agent-add">Let your agent make new boards</h3>
     <p>Add Blooddraw to your agent once. Then ask it, for example: “Draw how our login works on a new Blooddraw board.” It answers with the link.</p>
-    <div class="row"><label for="agent-app">I use</label><select id="agent-app"></select></div>
-    <p id="agent-how"></p>
-    <div class="row"><textarea id="agent-line" readonly rows="2" aria-label="What to copy"></textarea><button class="line" id="agent-line-copy">Copy</button></div>
+    <div id="agent-login" hidden>
+      <p>Log in to create the token that your agents need.</p>
+      <div id="agent-google"></div>
+    </div>
+    <div id="agent-no-token" hidden>
+      <p id="agent-token-about"></p>
+      <p id="agent-token-wrong" class="wrong" role="alert"></p>
+      <div class="row end"><button class="main" id="agent-token-make">Create token</button></div>
+    </div>
+    <div id="agent-setup">
+      <div id="agent-token-row" hidden>
+        <p>The token is only shown now. If you lose it, replace it under Usage.</p>
+        <div class="row"><label for="agent-token">Token</label><input id="agent-token" readonly><button class="line" id="agent-token-copy">Copy</button></div>
+      </div>
+      <div class="row"><label for="agent-app">I use</label><select id="agent-app"></select></div>
+      <p id="agent-how"></p>
+      <div class="row"><textarea id="agent-line" readonly rows="2" aria-label="What to copy"></textarea><button class="line" id="agent-line-copy">Copy</button></div>
+    </div>
   </section>
   <p>Agents cannot see which boards there are. They can open only those whose link they have.</p>
+</dialog>
+
+<dialog id="usage-dialog" aria-labelledby="usage-title">
+  <header><h2 id="usage-title" tabindex="-1" autofocus>Usage</h2><button class="icon" data-close title="Close"><i data-icon="x"></i></button></header>
+  <div id="usage-out">
+    <p>Log in to share drawings, to draw on shared boards and to connect agents.</p>
+    <div id="login-google"></div>
+    <p><small>Your drawings stay on this device until you share them. We store your name, email address and picture from Google.</small></p>
+  </div>
+  <div id="usage-in" hidden>
+    <ul><li><span class="face" id="usage-face"></span><span><b id="usage-name"></b><small id="usage-email"></small></span><button class="line" id="usage-logout">Log out</button></li></ul>
+    <section id="usage-boards">
+      <label for="usage-boards-bar">Shared drawings<span id="usage-boards-count"></span></label>
+      <progress id="usage-boards-bar"></progress>
+      <small id="usage-boards-about"></small>
+      <p id="usage-boards-wrong" class="wrong" role="alert"></p>
+      <ul id="usage-board-list"></ul>
+    </section>
+    <section id="usage-agents">
+      <label for="usage-agents-bar">Connected agents<span id="usage-agents-count"></span></label>
+      <progress id="usage-agents-bar"></progress>
+      <small id="usage-agents-about"></small>
+      <ul id="usage-agent-list"></ul>
+    </section>
+    <section>
+      <p id="usage-wrong" class="wrong" role="alert"></p>
+      <ul>
+        <li><span><b>Agent token</b><small id="usage-token-about"></small></span><button class="line" id="usage-token">Replace</button></li>
+        <li><span><b>Delete account</b><small>Also deletes the drawings that you share.</small></span><button class="danger" id="usage-delete">Delete</button></li>
+      </ul>
+    </section>
+  </div>
 </dialog>
 
 <dialog id="help-dialog" aria-labelledby="help-title">
@@ -215,8 +283,9 @@
     <div id="help-topics">
       <section>
         <h3>Draw with others</h3>
-        <p>Share gives a drawing a link. With the link for editing, others draw on it with you. With the one for viewing, they only watch. Nobody needs an account. Up to 30 people can have a board open at the same time.</p>
+        <p>Share gives a drawing a link. With the link for editing, others draw on it with you. With the one for viewing, they only watch. Watching needs no account. Up to 30 people can have a board open at the same time.</p>
         <p>You see the name and the pointer of everyone who has the board open, and what they draw while they draw it. Click a face at the top to go where that person is. The one with your own name is beside them: click it to change the name.</p>
+        <p class="with-accounts">To share a drawing, or to draw on a shared board, log in with Google. You can share up to 20 drawings. Usage shows them.</p>
         <p>The address of a shared board is the link that you opened it with, so whoever gets it from you can do the same as you.</p>
         <button class="line" data-page="share"><i data-icon="share-2"></i>Share</button>
       </section>
@@ -229,6 +298,7 @@
       <section>
         <h3>Draw with an AI agent</h3>
         <p>Give your agent the link of a board, or ask it for a new one. You see what it draws at once, and you can change all of it or draw on.</p>
+        <p class="with-accounts">Log in and create a token once. All your agents use it, and up to 3 can be connected at the same time. Usage shows them.</p>
         <p>An agent cannot find your boards by itself. It needs the link, like everybody else.</p>
         <button class="line" data-page="agent"><i data-icon="bot"></i>Connect an agent</button>
       </section>

@@ -4,6 +4,7 @@
 // A board is opened by its link, /b/ and a secret. It stays in the address while the board is open, so that it can be
 // opened again, kept as a bookmark and gone back to. The server's log leaves it out.
 import { el, icon } from "./ui.js";
+import { working } from "./account.js";
 import { buildComments } from "./comments.js";
 import * as store from "./store.js";
 
@@ -21,21 +22,22 @@ export const secretIn = (address) => OLD_LINK.exec(address.hash)?.[1] ?? LINK.ex
 export const pathOf = (secret) => (secret ? `/b/${secret}` : "/");
 
 /// The server's answer when it is a no. `why` is the reason in words when somebody has to wait, and `wait` how long.
-class Refused extends Error { constructor(status, why, wait) { super(`refused: ${status}`); Object.assign(this, { status, why, wait }); } }
-async function refusal(answer) {
-  const { message } = await answer.json().catch(() => ({}));
-  return new Refused(answer.status, message, Math.min(60, Number(answer.headers.get("retry-after")) || 5) * 1000);
+/// `kind` tells what would help: a login, or room in the account.
+class Refused extends Error { constructor(status, why, wait, kind) { super(`refused: ${status}`); Object.assign(this, { status, why, wait, kind }); } }
+export async function refusal(answer) {
+  const { message, error } = await answer.json().catch(() => ({}));
+  return new Refused(answer.status, message, Math.min(60, Number(answer.headers.get("retry-after")) || 5) * 1000, error);
 }
 const mustWait = (e) => e.status === 429 || e.status === 503;
 
 export function buildLive(app) {
-  const { tool, ui } = app;
+  const { tool, ui, account } = app;
   // The board that is open: its drawing `c`, whether it may be changed, the last message it knows, and what waits.
   let now = null;
 
   async function ask(secret, method, path, { body, type, signal, comments } = {}) {
     const headers = { authorization: `Bearer ${secret}`, ...(comments && { "x-comment-key": comments }), ...(type && { "content-type": type }) };
-    const answer = await fetch(`/api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    const answer = await fetch(`/api/board${path}`, { method, headers, body, signal, cache: "no-store", credentials: "same-origin", referrerPolicy: "no-referrer" });
     if (!answer.ok) throw await refusal(answer);
     return answer;
   }
@@ -52,8 +54,9 @@ export function buildLive(app) {
   function call(text) { name = text.trim().slice(0, 40).trim(); store.choices.write("me", name); introduce(); app.wake(); say(); }
   /// One's own name, beside the faces of the others.
   function showMe() {
-    const called = name || "Guest", about = `You are ${called}. Click to change your name.`;
-    $("me").hidden = !now || own;
+    const called = name || "Guest", about = `You are ${called}. ${account.isIn() ? "Click to see your usage and account." : "Click to change your name."}`;
+    $("me").hidden = (!now && !account.isIn()) || own;
+    $("login-bar").hidden = now?.state !== "login";
     $("me").title = about; $("me").setAttribute("aria-label", about);
     $("me").querySelector(".face").textContent = [...called][0].toUpperCase();
     $("me").querySelector(".called").textContent = called;
@@ -62,6 +65,7 @@ export function buildLive(app) {
     const text = await ui.ask({ title: "Your name", text: "Others on a shared board see it at your pointer. Leave it empty to be a guest.", value: name ?? "", yes: "Save" });
     if (text !== null) call(text);
   }
+  const pressMe = () => (account.isIn() ? account.openUsage() : renameMe());
   /// What to put beside a comment. Whoever began the board was never asked for a name. Gives null when it is called off.
   async function whoAmI() {
     if (name === null) {
@@ -197,7 +201,11 @@ export function buildLive(app) {
       tool.share(b.first);
     } else {
       if (b.joined) lookForNew();
-      const text = await (await ask(secret, "GET", "", { signal })).text(), whole = JSON.parse(text);
+      const answer = await ask(secret, "GET", "", { signal }), text = await answer.text(), whole = JSON.parse(text);
+      if (b !== now) return;
+      b.state = answer.headers.get("x-board-state");
+      showMe();
+      if (b.joined && b.edit !== whole.edit) return await begun(b);
       const forget = !b.joined || b.forget === true;
       if (!b.joined) {
         const block = whole.edit ? (await (await ask(secret, "POST", "/block", { signal })).json()).n : 0;
@@ -215,6 +223,16 @@ export function buildLive(app) {
     if (!own) comments.load(b.c, b.edit);
     drain(b);
     await heard;
+  }
+  /// Somebody was logged out, or in, while the board was open. What they drew and could not send stays here.
+  async function begun(b) {
+    if (tool.unsent()) {
+      await app.keepCopy(b.c, tool.save(false, "{}"));
+      ui.note(`You are logged out. Your last changes are kept in “${b.c.name} (not sent)”.`, 10000);
+    }
+    if (b !== now) return;
+    tool.onlyLook();
+    join(b.c);
   }
   /// Reads the events of one connection until it ends.
   async function listen(b, body) {
@@ -401,20 +419,27 @@ export function buildLive(app) {
   const failed = (e) => e.why ? ui.note(e.why, 15000) : ui.note(e.status === 429 ? "That is too much at once. Try again in a while." : e.status ? "The server cannot do that right now" : "No connection");
   const comments = buildComments(app, { ask, whoAmI, failed: (e) => (e.status === 403 ? ui.note("You cannot change this comment") : failed(e)) });
   /// Does something that takes a moment, and says so on the button.
-  const guard = (busy, work) => async (e) => {
-    const button = e.currentTarget, was = button.textContent;
-    button.disabled = true; button.textContent = busy;
-    try { await work(); } catch (error) { failed(error); } finally { button.disabled = false; button.textContent = was; }
-  };
-  function showLinks(links, news = links.edit ? "Whoever has a link can open this board, without an account." : "You can look at this board, but not change it.") {
+  const guard = (button, busy, work) => working(button, busy, async () => { try { await work(); } catch (error) { failed(error); } });
+  function showLinks(links, news = links.edit ? (account.me.accounts ? "Whoever has a link can look at this board. Drawing on it needs a login." : "Whoever has a link can open this board, without an account.") : "You can look at this board, but not change it.") {
     $("share-news").textContent = news;
     $("share-edit-row").hidden = !links.edit;
     $("share-edit").value = links.edit ? linkTo(links.edit) : "";
     $("share-view").value = linkTo(links.view);
   }
+  /// Whether the open board is one's own, or nobody's.
+  const rules = () => now?.edit && (!account.me.accounts || now.state === "mine" || now.state === "free");
   function showParts(shared) {
-    $("share-before").hidden = shared; $("share-after").hidden = !shared;
-    for (const one of document.querySelectorAll("#share-more .owner")) one.hidden = !now?.edit;
+    const { accounts, boards, most_boards: most } = account.me, full = accounts && account.isIn() && boards >= most;
+    $("share-login").hidden = shared || !accounts || account.isIn();
+    $("share-full").hidden = shared || !full;
+    $("share-full-about").textContent = `You share ${boards} of ${most} drawings. Stop sharing one to share this drawing.`;
+    $("share-before").hidden = shared || full || (accounts && !account.isIn());
+    $("share-used").hidden = !accounts; $("share-used").textContent = `${boards} of ${most} shared drawings in use`;
+    $("share-after").hidden = !shared;
+    $("share-free").hidden = now?.state !== "free";
+    $("share-free-used").textContent = full ? `You use all ${most} of your shared drawings. Stop sharing one first.` : `It then counts as one of your ${most} shared drawings. You use ${boards}.`;
+    $("share-claim").disabled = full;
+    for (const one of document.querySelectorAll("#share-more .owner")) one.hidden = !rules();
     $("share-more").hidden = false; $("share-sure").hidden = true;
   }
   /// The links of the open board. Who may only look gets only that one.
@@ -423,6 +448,8 @@ export function buildLive(app) {
   }
   async function openDialog() {
     $("share-name").value = name ?? "";
+    for (const id of ["share-wrong", "share-free-wrong"]) $(id).textContent = "";
+    if (account.isIn()) await account.load();
     if (!now) { showParts(false); $("share-dialog").showModal(); return; }
     const b = now;
     let links;
@@ -434,22 +461,35 @@ export function buildLive(app) {
   /// Puts the open drawing on the server. Gives its links, or nothing when another drawing was opened meanwhile.
   async function begin() {
     const c = app.current, first = tool.freeBlock();
-    const answer = await fetch("/api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "omit" });
+    const answer = await fetch("/api/boards", { method: "POST", headers: { "content-type": JSON_TYPE }, body: JSON.stringify({ name: c.name, first }), credentials: "same-origin" });
     if (!answer.ok) throw await refusal(answer);
     const links = await answer.json();
     if (c !== app.current) return null;
     c.secret = links.edit;
     join(c, first);
-    now.edit = true;
+    Object.assign(now, { edit: true, state: account.me.accounts ? "mine" : "shared" });
     app.address(true);
     await app.keepNow();
+    if (account.me.accounts) account.load();
     return links;
   }
-  $("share-begin").addEventListener("click", guard("Creating…", async () => {
-    const links = await begin();
-    if (!links) return;
-    showLinks(links, "Your drawing is now a shared board. Send a link to draw together."); showParts(true);
-  }));
+  /// The login may have ended, or the last place be taken, since the dialog opened. It shows what there is to do then.
+  const orShow = (show) => async (e) => { if (e.kind !== "login" && e.kind !== "boards") throw e; await account.load(); show(); };
+  working($("share-begin"), "Creating link", async () => {
+    try {
+      const links = await begin();
+      if (!links) return;
+      showLinks(links, "Your drawing is now a shared board. Send a link to draw together."); showParts(true);
+    } catch (e) { await orShow(() => showParts(false))(e); }
+  }, (text) => { $("share-wrong").textContent = text; });
+  working($("share-claim"), "Adding", async () => {
+    const b = now;
+    await ask(b.c.secret, "POST", "/claim", { body: "{}", type: JSON_TYPE });
+    b.state = "mine";
+    await account.load();
+    if (b === now) showParts(true);
+    ui.note("The board is now in your account");
+  }, (text) => { $("share-free-wrong").textContent = text; });
   /// Copies at once from the field, which works in every browser that lets a click copy. The newer way is only asked
   /// when that fails, because some browsers never answer it.
   async function copyText(field) {
@@ -482,12 +522,12 @@ export function buildLive(app) {
   let wish = null;
   function sure(text, yes, work) {
     wish = work;
-    $("share-sure-text").textContent = text; $("share-sure-yes").textContent = yes;
+    $("share-sure-text").textContent = text; $("share-sure-yes").querySelector(".idle").textContent = yes;
     $("share-more").hidden = true; $("share-sure").hidden = false;
     $("share-sure-no").focus();
   }
   $("share-sure-no").addEventListener("click", () => showParts(true));
-  $("share-sure-yes").addEventListener("click", guard("One moment…", async () => { await wish(); }));
+  guard($("share-sure-yes"), "One moment", () => wish());
   $("share-reset").addEventListener("click", () => sure("The links that you gave out stop working, and whoever has the board open loses it.", "Make new links", async () => {
     const b = now;
     await flush();
@@ -512,31 +552,35 @@ export function buildLive(app) {
     if (b === now) { leave(true); tool.unshare(); await forget(b.c); }
     $("share-dialog").close();
     ui.note("Sharing stopped. The drawing is now only on this device.", 6000);
+    if (account.isIn()) account.load();
   }));
-  $("share-copy").addEventListener("click", guard("Copying…", async () => { $("share-dialog").close(); await app.copyBoard(); }));
+  guard($("share-copy"), "Copying", async () => { $("share-dialog").close(); await app.copyBoard(); });
 
   // ── Agents ──
-  /// How to add Blooddraw to an agent: its name, what to do, and what to copy for that.
+  /// How to add Blooddraw to an agent: its name, what to do, and what to copy for that. Without accounts there is no token.
   const server = `${location.origin}/mcp`;
   const AGENTS = [
-    ["Claude Code", "Run this in a terminal.", `claude mcp add --transport http --scope user blooddraw ${server}`],
-    ["Claude app or claude.ai", "In Settings, under Connectors, add a custom connector with this address. It needs no sign-in.", server],
-    ["Codex", "Run this in a terminal.", `codex mcp add blooddraw --url ${server}`],
-    ["Cursor", "Put this into the file ~/.cursor/mcp.json.", `{"mcpServers":{"blooddraw":{"url":"${server}"}}}`],
-    ["VS Code", "Run this in a terminal.", `code --add-mcp '{"name":"blooddraw","type":"http","url":"${server}"}'`],
-    ["Another agent", "Add a remote MCP server with this address (HTTP, no sign-in).", server],
+    ["Claude Code", "Run this in a terminal.", (t) => `claude mcp add --transport http --scope user blooddraw ${server}${t && ` --header "Authorization: Bearer ${t}"`}`],
+    ["Claude app or claude.ai", "In Settings, under Connectors, add a custom connector with this address. It needs no sign-in.", (t) => (t ? `${server}/${t}` : server)],
+    ["Codex", "Put this into the file ~/.codex/config.toml.", (t) => `[mcp_servers.blooddraw]\nurl = "${server}"${t && `\nhttp_headers = { Authorization = "Bearer ${t}" }`}`],
+    ["Cursor", "Put this into the file ~/.cursor/mcp.json.", (t) => JSON.stringify({ mcpServers: { blooddraw: { url: server, ...(t && { headers: { Authorization: `Bearer ${t}` } }) } } })],
+    ["VS Code", "Run this in a terminal.", (t) => `code --add-mcp '${JSON.stringify({ name: "blooddraw", type: "http", url: server, ...(t && { headers: { Authorization: `Bearer ${t}` } }) })}'`],
+    ["Another agent", "Add a remote MCP server with this address (HTTP, no sign-in).", (t) => (t ? `${server}/${t}` : server)],
   ];
   $("agent-app").append(...AGENTS.map(([name], k) => new Option(name, k)));
-  function showSetup() { const [, how, line] = AGENTS[$("agent-app").value]; $("agent-how").textContent = how; $("agent-line").value = line; }
+  function showSetup() { const [, how, line] = AGENTS[$("agent-app").value]; $("agent-how").textContent = how; $("agent-line").value = line(account.token); }
   $("agent-app").addEventListener("change", showSetup);
   showSetup();
   copies($("agent-copy"), $("agent-message"), "Message copied. Paste it into your agent.");
   copies($("agent-line-copy"), $("agent-line"), "Copied");
+  copies($("agent-token-copy"), $("agent-token"), "Token copied");
   function showMessage(links) {
     const link = linkTo(links?.edit ?? links?.view);
+    // Without a login there is no board to begin, and below is how to log in.
+    $("agent-board").hidden = !links && account.me.accounts && !account.isIn();
     $("agent-before").hidden = !!links; $("agent-after").hidden = !links;
     if (!links) return;
-    $("agent-news").textContent = links.edit ? "Paste this into your agent and add what you want. It works at once if the agent can run commands, and otherwise once Blooddraw is added to it as below." : "You can only view this board, so an agent can look at it for you, but not draw.";
+    $("agent-news").textContent = links.edit ? (account.me.accounts ? "Paste this into your agent and add what you want. The agent needs the token of your account, as below." : "Paste this into your agent and add what you want. It works at once if the agent can run commands, and otherwise once Blooddraw is added to it as below.") : "You can only view this board, so an agent can look at it for you, but not draw.";
     $("agent-message").value = links.edit
       ? `Let's draw together on this Blooddraw whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board, draw on it and look at it, with MCP or with plain HTTP requests.\n\nWhat I want: `
       : `Look at this Blooddraw whiteboard: ${link}\n\nRead ${location.origin}/agents.md first. It says how to read the board and look at it, with MCP or with plain HTTP requests. This link is only for viewing.\n\nWhat I want to know: `;
@@ -546,10 +590,11 @@ export function buildLive(app) {
     let links = null;
     if (b) try { links = await linksOf(b); } catch (e) { return failed(e); }
     if (b !== now) return;
-    showMessage(links);
-    $("agent-dialog").showModal();
+    showMessage(links); account.showToken(); showSetup();
+    $("agent-wrong").textContent = "";
+    if (!$("agent-dialog").open) $("agent-dialog").showModal();
   }
-  $("agent-begin").addEventListener("click", guard("Creating…", async () => { const links = await begin(); if (links) showMessage(links); }));
+  working($("agent-begin"), "Creating link", async () => { const links = await begin(); if (links) showMessage(links); }, (text) => { $("agent-wrong").textContent = text; });
 
   // ── Not losing anything ──
   const unsent = () => !!now && tool.unsent();
@@ -566,7 +611,13 @@ export function buildLive(app) {
     if (now && Date.now() - asked > 300000) lookForNew();
   });
 
+  account.onNews(() => {
+    // Nobody is asked for a name that they gave to Google already.
+    if (account.isIn() && !name) { name = account.me.name.slice(0, 40).trim() || null; if (now) introduce(); }
+    showMe();
+  });
+
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { comments, say, showPeople, renameMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
+  return { comments, say, showPeople, pressMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
 }

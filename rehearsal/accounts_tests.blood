@@ -142,9 +142,9 @@ priv fn links() needs { Trial } {
     // Without a login, the edit link shows the board and says that a login is all that is missing.
     let seen = guest.send("GET", "/api/board", edit, "")
     assert seen.status == 200 && (seen.header("x-board-state") ?? "") == "login" && seen.body.contains("\"edit\":false")
-    assert guest.send("POST", "/api/board/changes", edit, CHANGE).status == 403
-    assert guest.send("POST", "/api/board/name", edit, "{\"name\":\"x\"}").status == 403
-    assert guest.send("DELETE", "/api/board", edit, "").status >= 400
+    assert guest.send("POST", "/api/board/changes", edit, CHANGE).status == 401
+    assert guest.send("POST", "/api/board/name", edit, "{\"name\":\"x\"}").status == 401
+    assert guest.send("DELETE", "/api/board", edit, "").status == 401
     let view = ada.text("GET", "/api/board/links", edit, "", "view")
     assert (guest.send("GET", "/api/board", view, "").header("x-board-state") ?? "") == "shared"
     // Somebody else with an account and the link draws, but the links are the owner's.
@@ -200,6 +200,9 @@ priv fn claim() needs { Trial, server.Boards } {
 priv fn agents() needs { Trial } {
     assert use_tool("", "", "create_board", "{}").contains("needs the token of an account")
     assert use_tool("bl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", "create_board", "{}").contains("not valid any more")
+    let guide = bl.Web.respond(bl.Req.get("/agents.md").with_header("host", "localhost:8080")).body
+    assert !guide.contains("NO_KEY") && !guide.contains("no key is needed") && !guide.contains("-d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}' -H")
+    assert guide.split("-H 'authorization: Bearer TOKEN'").len() == 7 && guide.split("Bearer TOKEN").len() == 12
     let ada = browser()
     ada.log_in("Ada")
     let token = ada.text("POST", "/api/me/token", "", "{}", "token")

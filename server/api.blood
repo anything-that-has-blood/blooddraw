@@ -189,6 +189,8 @@ priv fn answer_api(req: bl.Req, who: str, caller: Caller) -> bl.Resp needs { Hou
     let secret = secret_of(req)
     let real = Boards.enter(secret)?
     let pass = allowed(real, caller)
+    // Pointing is for everybody, and all else that is no reading needs the login.
+    if real.edit && !pass.edit && req.method != "GET" && req.path != HERE && req.path != "/api/board/claim" { return log_in_first("draw on this board") }
     let image = "/api/board/images/"
     if req.path.starts_with(image) {
         let name: str = req.path[image.len()..].clone()

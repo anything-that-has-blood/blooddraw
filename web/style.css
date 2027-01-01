@@ -302,6 +302,52 @@ dialog .row.end { justify-content: flex-end; }
 #note { position: fixed; inset: auto auto 76px 50%; margin: 0; border: 0; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 9px 16px; border-radius: 10px; z-index: 9; width: max-content; max-width: calc(100vw - 24px); }
 #note button { margin: -4px -8px -4px 10px; padding: 4px 8px; border-radius: 6px; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 #problem { position: fixed; inset: 0; margin: auto; width: 320px; height: max-content; background: var(--card); padding: 22px; border-radius: 14px; box-shadow: var(--shadow); text-align: center; z-index: 10; }
+/* A button at work. Both of its faces take the same room, so that it keeps its size. */
+button.works { display: inline-grid; grid-template-areas: "face"; place-items: center; }
+button.works > span { grid-area: face; display: inline-flex; align-items: center; gap: 8px; transition: opacity 0.15s; }
+button.works > .does, button.works.busy > .idle { opacity: 0; visibility: hidden; }
+button.works.busy > .does { opacity: 1; visibility: visible; }
+button.busy:disabled { opacity: 0.7; }
+.spinner { width: 14px; height: 14px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.wrong { color: var(--danger) !important; font-weight: 700; }
+.wrong:empty { display: none; }
+body:not(.accounts) .with-accounts { display: none !important; }
+
+button.google { width: 100%; min-height: 44px; font-weight: 700; }
+button.google svg { width: 18px; height: 18px; }
+#share-google, #login-google, #agent-google { margin-top: 16px; }
+#login-bar { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 16px; background: var(--card); border-radius: 12px; box-shadow: var(--shadow); white-space: nowrap; }
+#login-bar[hidden] { display: none; }
+body:has(#login-bar:not([hidden])) #note { bottom: calc(max(24px, env(safe-area-inset-bottom)) + 64px); }
+#login-bar button { width: auto; min-height: 36px; }
+#login-bar .wrong { margin: 0; }
+#usage-dialog { width: 480px; }
+#usage-dialog section { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+#usage-dialog p { margin: 10px 0 0; color: var(--soft); }
+#usage-dialog small { display: block; color: var(--soft); overflow-wrap: anywhere; }
+#usage-dialog ul { list-style: none; margin: 0; padding: 0; }
+#usage-dialog ul:not(:empty) { margin-top: 16px; }
+#usage-dialog section > ul:first-child, #usage-wrong:empty + ul { margin-top: 0; }
+#usage-dialog li { display: flex; align-items: center; gap: 12px; }
+#usage-dialog li + li { margin-top: 12px; }
+#usage-board-list { max-height: 228px; overflow: auto; }
+#usage-dialog li > span:not(.face) { flex: 1; min-width: 0; }
+#usage-dialog li b { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#usage-dialog li.soft { color: var(--soft); }
+#usage-dialog li button { flex: none; }
+#usage-dialog label { display: flex; justify-content: space-between; font-weight: 700; }
+#usage-dialog label span { font-weight: 400; }
+#usage-dialog progress { display: block; width: 100%; height: 8px; margin: 8px 0; border: 0; border-radius: 4px; overflow: hidden; appearance: none; background: var(--line); color: var(--ink); }
+#usage-dialog progress::-webkit-progress-bar { background: var(--line); }
+#usage-dialog progress::-webkit-progress-value { background: var(--ink); border-radius: 4px; transition: width 0.2s; }
+#usage-dialog progress::-moz-progress-bar { background: var(--ink); border-radius: 4px; }
+#usage-dialog .full label span { color: var(--danger); font-weight: 700; }
+#usage-dialog .full progress::-webkit-progress-value { background: var(--danger); }
+#usage-dialog .full progress::-moz-progress-bar { background: var(--danger); }
+#usage-dialog .full small[id$="about"] { color: var(--danger); }
+#usage-face { width: 36px; height: 36px; margin: 0; border-color: var(--main); background: none; color: var(--main); }
+#agent-dialog input { flex: 1; min-width: 0; height: 36px; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; background: none; color: inherit; font: 14px/1.45 ui-monospace, monospace; }
 .narrow-only { display: none !important; }
 @media (min-width: 861px) { #share .main i { display: none; } }
 
@@ -338,6 +384,10 @@ dialog .row.end { justify-content: flex-end; }
   .view #bottom { bottom: max(8px, env(safe-area-inset-bottom)); }
   .view #note { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px); }
   #welcome { padding-bottom: 150px; }
+  #login-bar { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 58px); gap: 10px; padding-left: 12px; width: calc(100vw - 16px); max-width: 420px; justify-content: space-between; }
+  #login-bar > span { white-space: normal; }
+  #login-bar button { flex: none; }
+  body:has(#login-bar:not([hidden])) #note { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 122px); }
   #find { left: 8px; right: 8px; } #find input { flex: 1; min-width: 0; }
   input { font-size: 16px; }
 }

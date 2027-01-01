@@ -8,7 +8,8 @@ For AI agents that change this repository, and useful to people too. To draw on 
 | --- | --- |
 | `app/` | The drawing tool, in Blood, compiled to WebAssembly. `web.blood` is all that the page can call, and `world.blood` holds the drawing. |
 | `web/` | The page around it: a thin layer of JavaScript, with the HTML and CSS. No packages, no bundler. |
-| `server/` | The server, in Blood with Bloodline: boards, live changes, limits, and MCP at `/mcp`. `guide.blood` is what agents read about drawing. |
+| `server/` | The server, in Blood with Bloodline: boards, live changes, limits, accounts, and MCP at `/mcp`. `guide.blood` is what agents read about drawing. |
+| `rehearsal/` | The same server with a pretend Google, for the tests of accounts. It is never deployed. |
 | `cli/` | The command-line tool `blooddraw`, in Blood. |
 | `checks/` | The browser tests, in Blood: a real Chrome uses the built site. |
 | `docs/` | The pictures in the README. `./check.sh pictures` takes them; do not edit them by hand. |

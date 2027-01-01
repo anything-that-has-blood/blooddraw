@@ -1,0 +1,187 @@
+/// Accounts: logging in, what a login allows, the limits, and the token for agents. Google is a pretend one, see `rehearsal`.
+namespace checks
+
+pub fn accounts(mut p: Page) needs { Room } fails { Broken } {
+    let port = free_port()?
+    let data = make_folder()?
+    defer std.test.TempDir.close_quiet(move data)
+    let server = start_rehearsal(port, data.path())?
+    defer server.abort()
+    p.url = "http://localhost:$port/"
+    p.go()?
+    ada(mut p)?
+    let edit = p.get<str>("location.href")?
+    let b = p.someone_else(edit)?
+    let r = try ben(mut p, mut b)
+    p.right += b.right
+    p.wrong += b.wrong
+    b.leave()
+    if r is .Err(e) { fail e }
+    agents(mut p)?
+    limits_of(mut p)?
+    ending(mut p)?
+}
+
+const READY: str = "document.documentElement.dataset.ready==='true'"
+
+priv fn Page.opens(mut p: Page, id: str) needs { Web, std.sys.Stdio } fails { Broken } { p.until("$id opens", "document.getElementById('$id').open")? }
+
+/// Goes through Google as `who`, from the button in `place`.
+priv fn Page.through_google(mut p: Page, place: str, who: str) needs { Web, std.sys.Stdio, std.sys.Fs } fails { Broken } {
+    p.press("$place .google")?
+    p.until("Google asks who it is", "!!document.getElementById('$who')")?
+    p.run("document.getElementById('$who').click()")?
+    p.until("back from Google", "location.pathname!=='/auth/google/callback'&&$READY")?
+}
+
+/// Looks at it in the size of a phone. Nothing may stick out.
+priv fn Page.on_phone(mut p: Page, shot: str, what: str) needs { Web, std.sys.Fs, std.sys.Stdio } fails { Broken } {
+    let _ = p.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":390,\"height\":844,\"deviceScaleFactor\":1,\"mobile\":true}")?
+    p.until("$what fits on a phone", "innerWidth===390&&(r=>r.left>=0&&r.right<=390&&r.bottom<=844)(document.querySelector('$what').getBoundingClientRect())&&(e=>e.scrollWidth<=e.clientWidth)(document.querySelector('$what'))")?
+    p.shot(shot)?
+    let _ = p.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")?
+    p.until("and back", "innerWidth===1440")?
+}
+
+priv fn ada(mut p: Page) needs { Room } fails { Broken } {
+    p.until("a login is offered", "!document.getElementById('login').hidden&&document.getElementById('me').hidden")?
+    p.box("r", 500, 300)?
+    p.press("[data-page=share]")?
+    p.opens("share-dialog")?
+    let asks = p.get<bool>("!document.getElementById('share-login').hidden&&document.getElementById('share-before').hidden")?
+    p.ok("sharing asks for a login", asks)
+    p.shot("t30_share_login")?
+    p.on_phone("t44_phone_share", "#share-dialog")?
+    // Its size stays when it is at work, and it cannot be pressed twice.
+    let calm = p.get<bool>("(b=>{const a=b.offsetWidth+'x'+b.offsetHeight;b.click();return b.disabled&&a===b.offsetWidth+'x'+b.offsetHeight&&getComputedStyle(b.querySelector('.does')).visibility==='visible'})(document.querySelector('#share-google .google'))")?
+    p.ok("the button shows that it works, in the same size", calm)
+    p.until("Google asks who it is", "!!document.getElementById('cancel')")?
+    p.run("document.getElementById('cancel').click()")?
+    p.until("calling it off is said at the button", "$READY&&document.getElementById('share-dialog').open&&document.getElementById('share-google').textContent.includes('Login was cancelled')")?
+    p.shot("t31_cancelled")?
+    p.has("the drawing is still there", 1)?
+    p.through_google("#share-google", "Ada")?
+    p.opens("share-dialog")?
+    p.until("it goes on where it was", "!document.getElementById('share-before').hidden&&document.getElementById('share-used').textContent.startsWith('0 of 20')")?
+    p.has("the drawing came along", 1)?
+    p.shot("t32_share")?
+    p.press("#share-begin")?
+    p.until("links are there", "document.getElementById('share-view').value!==''&&!document.getElementById('share-after').hidden")?
+    let mine = p.get<bool>("!document.querySelector('#share-more .owner').hidden&&document.getElementById('share-free').hidden")?
+    p.ok("the board is hers", mine)
+    p.press("#share-dialog [data-close]")?
+    p.state_is("a", "Shared")?
+    p.press("#me")?
+    p.opens("usage-dialog")?
+    p.until("usage counts it", "document.getElementById('usage-boards-count').textContent==='1 of 20'&&document.getElementById('usage-email').textContent==='ada@example.com'")?
+    p.until("and lists it", "document.querySelectorAll('#usage-board-list button').length===1")?
+    p.shot("t33_usage")?
+    p.press("#usage-dialog [data-close]")?
+}
+
+/// Somebody else with the edit link, first without a login.
+priv fn ben(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
+    b.until("b is asked for a name", "document.getElementById('join-dialog').open")?
+    b.key("Enter")?
+    b.state_is("b", "View only")?
+    b.has("b sees the board", 1)?
+    b.until("b is told how to draw", "document.getElementById('login-bar').checkVisibility()")?
+    b.shot("t34_edit_link")?
+    b.on_phone("t42_phone_edit_link", "#login-bar")?
+    b.press("[data-page=share]")?
+    b.opens("share-dialog")?
+    let view = b.get<bool>("!document.getElementById('share-after').hidden&&document.getElementById('share-view').value.includes('/b/')")?
+    b.ok("b can still pass on the link", view)
+    b.press("#share-dialog [data-close]")?
+    b.through_google("#login-bar", "Ben")?
+    b.state_is("b", "Shared")?
+    let back = b.get<bool>("location.href===${quote(a.get<str>("location.href")?)}&&document.getElementById('login-bar').hidden&&!location.search")?
+    b.ok("b is back on the same board", back)
+    a.meets("Ben can edit")?
+    b.key("o")?
+    b.drag([(700, 500), (800, 580)])?
+    a.has("b draws after the login", 2)?
+    b.press("[data-page=share]")?
+    b.opens("share-dialog")?
+    let owner = b.get<bool>("[...document.querySelectorAll('#share-more .owner')].every(e=>e.hidden)")?
+    b.ok("only the owner ends it", owner)
+    b.press("#share-dialog [data-close]")?
+    // The login ends in another tab. What is drawn then is not lost, and nothing goes round and round.
+    b.run("(async()=>{const m=await (await fetch('/api/me')).json();await fetch('/auth/logout',{method:'POST',headers:{'x-csrf-token':m.csrf},redirect:'manual'})})()")?
+    b.key("r")?
+    b.drag([(300, 500), (380, 580)])?
+    b.until("b can only look again", "document.getElementById('state').textContent==='View only'&&document.getElementById('login-bar').checkVisibility()")?
+    b.until("the last change is kept", "document.getElementById('note').textContent.includes('not sent')")?
+}
+
+priv fn agents(mut p: Page) needs { Room } fails { Broken } {
+    p.press("[data-page=agent]")?
+    p.opens("agent-dialog")?
+    let needs_one = p.get<bool>("!document.getElementById('agent-no-token').hidden&&document.getElementById('agent-setup').hidden")?
+    p.ok("agents need a token", needs_one)
+    p.shot("t35_agent")?
+    p.press("#agent-token-make")?
+    p.until("the token is there", "document.getElementById('agent-token').value.startsWith('bl_')&&!document.getElementById('agent-setup').hidden")?
+    p.shot("t36_token")?
+    let all = p.get<bool>("(t=>(s=>[...s.options].every(o=>{s.value=o.value;s.dispatchEvent(new Event('change'));return document.getElementById('agent-line').value.includes(t)}))(document.getElementById('agent-app')))(document.getElementById('agent-token').value)")?
+    p.ok("each way of connecting has the token", all)
+    p.run("window.token=document.getElementById('agent-token').value")?
+    p.press("#agent-dialog [data-close]")?
+    let gone = p.get<bool>("document.getElementById('agent-dialog').open===false&&(document.querySelector('[data-page=agent]').click(),true)")?
+    p.ok("closed", gone)
+    p.opens("agent-dialog")?
+    p.until("it is shown once", "document.getElementById('agent-token').value===''&&document.getElementById('agent-token-about').textContent.includes('only shown then')")?
+    p.press("#agent-dialog [data-close]")?
+    let drawn = p.get<str>("fetch('/mcp',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+window.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'draw',arguments:{by:'Robin',board:location.href,shapes:[{id:'x',type:'rectangle'}]}}})}).then(r=>r.text())")?
+    p.ok("an agent draws with it: $drawn", !drawn.contains("isError"))
+    p.has("what the agent drew", 3)?
+    p.press("#me")?
+    p.opens("usage-dialog")?
+    p.until("usage shows the agent", "document.getElementById('usage-agents-count').textContent==='1 of 3'&&document.getElementById('usage-agent-list').textContent==='RobinActive now'")?
+    p.shot("t37_usage_agent")?
+    p.on_phone("t43_phone_usage", "#usage-dialog")?
+    p.press("#usage-dialog [data-close]")?
+}
+
+priv fn limits_of(mut p: Page) needs { Room } fails { Broken } {
+    p.run("(async()=>{for(let i=0;i<19;i++)await fetch('/api/boards',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Plan '+i})})})()")?
+    p.press("[data-page=drawings]")?
+    p.press("#sidebar [data-page=new]")?
+    p.until("a new drawing", "location.pathname==='/'")?
+    p.box("r", 600, 300)?
+    p.press("[data-page=share]")?
+    p.opens("share-dialog")?
+    p.until("no room is left", "!document.getElementById('share-full').hidden&&document.getElementById('share-full-about').textContent.includes('20 of 20')")?
+    p.shot("t38_full")?
+    p.press("#share-full [data-page=usage]")?
+    p.opens("usage-dialog")?
+    p.until("all are listed", "document.querySelectorAll('#usage-board-list button').length===20")?
+    p.shot("t39_usage_full")?
+    p.press("#usage-board-list li button")?
+    p.opens("question")?
+    p.press("#question-yes")?
+    p.until("one is free", "document.getElementById('usage-boards-count').textContent==='19 of 20'&&document.querySelectorAll('#usage-board-list button').length===19")?
+    p.press("#usage-dialog [data-close]")?
+}
+
+priv fn ending(mut p: Page) needs { Room } fails { Broken } {
+    p.run("document.getElementById('share-dialog').close()")?
+    p.press("#me")?
+    p.opens("usage-dialog")?
+    p.press("#usage-logout")?
+    p.until("logged out", "$READY&&!document.getElementById('login').hidden&&document.getElementById('me').hidden")?
+    // Where agents send somebody who has no token.
+    p.run("location.assign('/#usage')")?
+    p.opens("usage-dialog")?
+    p.press("#usage-dialog [data-close]")?
+    p.run("history.replaceState(null,'','/#usage');location.reload()")?
+    p.opens("usage-dialog")?
+    p.shot("t41_usage_logged_out")?
+    p.through_google("#login-google", "Ada")?
+    p.opens("usage-dialog")?
+    p.press("#usage-delete")?
+    p.opens("question")?
+    p.press("#question-yes")?
+    p.until("the account is gone", "$READY&&!document.getElementById('login').hidden")?
+    p.shot("t40_logged_out")?
+}

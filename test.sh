@@ -12,9 +12,11 @@ mkdir -p checks/out
 blood test app --release "$@" > checks/out/test-app.txt 2>&1 & app=$!
 blood --db .blood/server test server --release "$@" > checks/out/test-server.txt 2>&1 & server=$!
 blood --db .blood/cli test cli --release "$@" > checks/out/test-cli.txt 2>&1 & cli=$!
+blood --db .blood/rehearsal test rehearsal --release "$@" > checks/out/test-rehearsal.txt 2>&1 & rehearsal=$!
 bad=0
 wait $app || bad=1
 wait $server || bad=1
 wait $cli || bad=1
-grep -hv ' release$' checks/out/test-app.txt checks/out/test-server.txt checks/out/test-cli.txt || true
+wait $rehearsal || bad=1
+grep -hv ' release$' checks/out/test-app.txt checks/out/test-server.txt checks/out/test-cli.txt checks/out/test-rehearsal.txt || true
 exit $bad

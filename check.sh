@@ -7,11 +7,13 @@ mkdir -p checks/out
 blood build checks --release -o checks/out/checks & one=$!
 blood --db .blood/server build server --release -o checks/out/server & two=$!
 blood --db .blood/cli build tool.main --release -o checks/out/blooddraw & three=$!
+blood --db .blood/rehearsal build rehearsal --release -o checks/out/rehearsal & four=$!
 wait $one
 wait $two
 wait $three
+wait $four
 case ${1:-all} in
-  all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing comments breaks limits tool ;;
+  all) set -- editing arranging tying gliding files modes touch touch-pad formats keeping drawings sharing comments accounts breaks limits tool ;;
   pictures) set -- board dark phone together ;;
   speed) exec checks/out/checks speed ;;
 esac

@@ -68,7 +68,7 @@ const CONTEXT = [
   ["select-all", "check", "nothing"], ["grid", "grid-3x3", "nothing"], ["snap", "magnet", "nothing"], ["zen", "focus", "nothing"], ["view", "eye", "nothing"],
 ];
 const MAIN = [
-  ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], ["page:comments", "message-circle", "comments"], null,
+  ["page:new", "file-plus"], ["page:share", "share-2"], ["page:agent", "bot"], ["page:usage", "user", undefined, "with-accounts"], ["page:open", "folder-open"], ["page:save", "download"], ["page:export", "image"], ["page:library", "library"], ["page:comments", "message-circle", "comments"], null,
   ["page:palette", "command"], ["page:find", "search"], ["page:help", "help-circle"], null,
   ["grid", "grid-3x3"], ["snap", "magnet"], ["dark", "moon"], ["zen", "focus"], ["view", "eye"], null, "themes", "paper", null, ["clear", "trash-2"],
 ];
@@ -308,7 +308,7 @@ export function buildUi(app) {
   let picked = 0, found = [];
   function listCommands() {
     const words = $("palette-text").value.toLowerCase().split(/\s+/).filter(Boolean);
-    found = [...app.pageCommands.map((c) => ({ ...c, page: true })), ...app.commands].filter((c) => c.name && c.id !== "palette" && words.every((w) => `${c.name} ${c.part}`.toLowerCase().includes(w)));
+    found = [...app.pageCommands.map((c) => ({ ...c, page: true })), ...app.commands].filter((c) => c.name && c.id !== "palette" && (c.id !== "usage" || app.account.me.accounts) && words.every((w) => `${c.name} ${c.part}`.toLowerCase().includes(w)));
     picked = Math.max(0, Math.min(picked, found.length - 1));
     $("palette-list").replaceChildren(...found.map((c, k) => el("li", { role: "option", id: `command-${k}`, "aria-selected": String(k === picked), onclick: () => runCommand(c), onpointermove: () => { if (picked !== k) { picked = k; mark(); } } }, c.name, el("small", {}, c.part), ...(c.keys ? [el("kbd", {}, keyName(c.keys))] : []))));
     $("palette-text").setAttribute("aria-activedescendant", `command-${picked}`);
