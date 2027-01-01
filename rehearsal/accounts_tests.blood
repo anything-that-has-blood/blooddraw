@@ -1,0 +1,241 @@
+namespace rehearsal
+
+priv bundle Trial = { bl.Web, std.sys.Clock }
+
+/// Keeps cookies as a browser does, and knows who is logged in in it.
+priv struct Browser { cookies: Map<str, str>, csrf: str = "" }
+
+priv fn browser() -> Browser { Browser { cookies: Map.new<str, str>() } }
+
+priv fn Browser.send(mut b: Browser, method: str, path: str, secret: str, body: str) -> bl.Resp needs { Trial } {
+    let line = ""
+    for name in b.cookies.keys() { line = "$line${if line == "" { "" } else { "; " }}$name=${b.cookies.lookup(name) ?? ""}" }
+    // Both take the query apart.
+    let req = if method == "GET" { bl.Req.get(path) } else { bl.Req.post(path, body.clone()) }
+    req = req.with_header("host", "localhost:8080").with_header("cookie", line).with_header("content-type", "application/json").with_header("x-csrf-token", b.csrf)
+    req.method = method.clone()
+    if secret != "" { req = req.with_header("authorization", "Bearer $secret") }
+    let resp = bl.Web.respond(req)
+    for h in resp.headers {
+        if h.0 != "set-cookie" { continue }
+        let pair = h.1.split(";")[0].split("=")
+        if pair.len() < 2 || pair[1] == "" { let _ = b.cookies.remove(pair[0]) } else { b.cookies.insert(pair[0].clone(), pair[1].clone()) }
+    }
+    resp
+}
+
+/// Goes to Google and comes back from there, and waits as the page does.
+priv fn Browser.come_back(mut b: Browser, link: str) -> bl.Resp needs { Trial } {
+    let to = b.send("GET", "/auth/google", "", "").header("location") ?? ""
+    let page = b.send("GET", to, "", "").body
+    let parts = page.split("id=\"$link\" href=\"")
+    let address = parts[1].split("\"")[0].replace("&amp;", "&")
+    let resp = b.send("GET", address, "", "")
+    for _ in 0..100 {
+        if resp.header("refresh").is_none() { break }
+        std.sys.Clock.sleep(std.time.nanos(50_000_000))
+        resp = b.send("GET", address, "", "")
+    }
+    resp
+}
+
+priv fn Browser.log_in(mut b: Browser, who: str) needs { Trial } {
+    let done = b.come_back(who)
+    assert done.status == 302 || done.status == 303
+    b.csrf = b.text("GET", "/api/me", "", "", "csrf")
+}
+
+/// One text of the answer.
+priv fn Browser.text(mut b: Browser, method: str, path: str, secret: str, body: str, key: str) -> str needs { Trial } { word(b.send(method, path, secret, body).body, key) }
+
+priv fn word(json: str, key: str) -> str {
+    let doc = std.json.Doc.parse(json) ?? return ""
+    server.word_in(doc.root(), key)
+}
+
+priv fn Browser.share(mut b: Browser) -> str needs { Trial } { b.text("POST", "/api/boards", "", "{\"name\":\"Plan\"}", "edit") }
+
+/// What an agent is told. Mistakes begin with "!".
+priv fn use_tool(token: str, session: str, name: str, args: str) -> str needs { Trial } {
+    let req = bl.Req.post("/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}").with_header("content-type", "application/json").with_header("host", "localhost:8080")
+    if token != "" { req = req.with_header("authorization", "Bearer $token") }
+    if session != "" { req = req.with_header("mcp-session-id", session) }
+    let body = bl.Web.respond(req).body
+    let doc = std.json.Doc.parse(body) ?? return "?$body"
+    let result = doc.root().get("result") ?? return "?$body"
+    let content = result.get("content") ?? return "?$body"
+    let part = content.at(0) ?? return "?$body"
+    if result.get("isError").is_some() { "!${server.word_in(part, "text")}" } else { server.word_in(part, "text") }
+}
+
+const CHANGE: str = r##"{"by":1,"batch":1,"put":[],"gone":[],"paper":"#ffeeee"}"##
+
+/// Runs one of the trials below with the whole server in memory.
+priv fn play(which: str) needs { std.sys.Host, std.tasks.Tasks } fails { sql.Error, bl.db.MigrationError, std.sys.IoError } {
+    let config = server.login_with("http://localhost:8080", "pretend", "pretend")?
+    provide { bl.Log.Off, Pretend, sql.sqlite.Memory } {
+        server.open_tables()?
+        bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared => play_with(shared, config, which)? }
+    }
+}
+
+priv fn play_with(shared: bl.db.Shared, config: bl.auth.Config, which: str) needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError } {
+    server.with_logins(shared, config) { logins => play_to(shared, config, logins, which)? }
+}
+
+priv fn play_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, which: str) needs { std.sys.Host, server.Desk } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, bl.Live.Off, server.Accounts.Live(shared, config, logins), Rehearsed, server.Easel.One("site/fonts"), server.Boards.Disk("data", 90), server.Gate.Open, server.Agents.Memory, server.App("site") } {
+        match which {
+            "login" => login()
+            "links" => links()
+            "limit" => limit()
+            "claim" => claim()
+            "agents" => agents()
+            _ => account()
+        }
+    }
+}
+
+test "people log in with Google, and out again" { provide { std.sys.Host, std.tasks.PoolTasks } { play("login")? } }
+test "drawing on a shared board needs a login, and looking does not" { provide { std.sys.Host, std.tasks.PoolTasks } { play("links")? } }
+test "an account has a limit of shared drawings" { provide { std.sys.Host, std.tasks.PoolTasks } { play("limit")? } }
+test "a board without an owner can be claimed once" { provide { std.sys.Host, std.tasks.PoolTasks } { play("claim")? } }
+test "agents need the token of an account, and have places" { provide { std.sys.Host, std.tasks.PoolTasks } { play("agents")? } }
+test "an account can be deleted with its drawings" { provide { std.sys.Host, std.tasks.PoolTasks } { play("account")? } }
+
+priv fn login() needs { Trial } {
+    let ada = browser()
+    assert ada.send("GET", "/api/me", "", "").body.contains("\"accounts\":true") && ada.text("GET", "/api/me", "", "", "email") == ""
+    let no = ada.come_back("cancel")
+    assert no.status == 303 && (no.header("location") ?? "") == "/?login=cancelled"
+    assert ada.text("GET", "/api/me", "", "", "email") == ""
+    ada.log_in("Ada")
+    assert ada.text("GET", "/api/me", "", "", "email") == "ada@example.com" && ada.text("GET", "/api/me", "", "", "name") == "Ada"
+    // An answer from Google that another browser began is worth nothing.
+    let ben = browser()
+    let to = ben.send("GET", "/auth/google", "", "").header("location") ?? ""
+    let address = ben.send("GET", to, "", "").body.split("id=\"Ben\" href=\"")[1].split("\"")[0].replace("&amp;", "&")
+    let eve = browser()
+    for _ in 0..40 { if eve.send("GET", address, "", "").header("refresh").is_none() { break }; std.sys.Clock.sleep(std.time.nanos(50_000_000)) }
+    assert eve.text("GET", "/api/me", "", "", "email") == ""
+    // Logging out needs the page's own token, so no other site can do it.
+    let csrf = ada.csrf.clone()
+    ada.csrf = "no"
+    assert ada.send("POST", "/auth/logout", "", "").status == 403
+    ada.csrf = csrf
+    assert ada.send("POST", "/auth/logout", "", "").status < 400
+    assert ada.text("GET", "/api/me", "", "", "email") == ""
+    // Only these two ways are open.
+    assert ada.send("GET", "/auth/login", "", "").status == 404 && ada.send("POST", "/auth/connect/google", "", "").status == 404
+}
+
+priv fn links() needs { Trial } {
+    let guest = browser()
+    let refused = guest.send("POST", "/api/boards", "", "{\"name\":\"Plan\"}")
+    assert refused.status == 401 && word(refused.body, "error") == "login"
+    let ada = browser()
+    ada.log_in("Ada")
+    let edit = ada.share()
+    assert edit.len() == 32
+    assert (ada.send("GET", "/api/board", edit, "").header("x-board-state") ?? "") == "mine"
+    assert ada.send("POST", "/api/board/changes", edit, CHANGE).status == 200
+    // Without a login, the edit link shows the board and says that a login is all that is missing.
+    let seen = guest.send("GET", "/api/board", edit, "")
+    assert seen.status == 200 && (seen.header("x-board-state") ?? "") == "login" && seen.body.contains("\"edit\":false")
+    assert guest.send("POST", "/api/board/changes", edit, CHANGE).status == 403
+    assert guest.send("POST", "/api/board/name", edit, "{\"name\":\"x\"}").status == 403
+    assert guest.send("DELETE", "/api/board", edit, "").status >= 400
+    let view = ada.text("GET", "/api/board/links", edit, "", "view")
+    assert (guest.send("GET", "/api/board", view, "").header("x-board-state") ?? "") == "shared"
+    // Somebody else with an account and the link draws, but the links are the owner's.
+    let ben = browser()
+    ben.log_in("Ben")
+    assert (ben.send("GET", "/api/board", edit, "").header("x-board-state") ?? "") == "shared"
+    assert ben.send("POST", "/api/board/changes", edit, CHANGE).status == 200
+    assert ben.send("POST", "/api/board/changes", view, CHANGE).status == 403
+    assert word(ben.send("POST", "/api/board/links", edit, "").body, "error") == "owner"
+    assert word(ben.send("DELETE", "/api/board", edit, "").body, "error") == "owner"
+    assert ada.send("DELETE", "/api/board", edit, "").status == 204
+    assert ada.send("GET", "/api/me", "", "").body.contains("\"boards\":0")
+}
+
+priv fn limit() needs { Trial } {
+    let ada = browser()
+    ada.log_in("Ada")
+    for _ in 0..20 { assert ada.share() != "" }
+    let no = ada.send("POST", "/api/boards", "", "{\"name\":\"One more\"}")
+    assert no.status == 409 && word(no.body, "error") == "boards" && no.body.contains("20 of 20")
+    let list = ada.send("GET", "/api/me/boards", "", "").body
+    assert list.split("\"name\":\"Plan\"").len() == 21
+    let id = list.split("\"id\":\"")[1].split("\"")[0].clone()
+    // Nobody else can end it.
+    let ben = browser()
+    ben.log_in("Ben")
+    assert ben.send("DELETE", "/api/me/boards/$id", "", "").status == 404
+    let csrf = ada.csrf.clone()
+    ada.csrf = ""
+    assert ada.send("DELETE", "/api/me/boards/$id", "", "").status == 403
+    ada.csrf = csrf
+    assert ada.send("DELETE", "/api/me/boards/$id", "", "").status == 204
+    assert ada.share() != ""
+}
+
+priv fn claim() needs { Trial, server.Boards } {
+    // As one from before there were accounts.
+    let links = server.Boards.create("Old", 0) ?? server.Links { edit: "", view: "" }
+    let guest = browser()
+    assert guest.send("POST", "/api/board/claim", links.edit, "{}").status == 401
+    let ada = browser()
+    ada.log_in("Ada")
+    let ben = browser()
+    ben.log_in("Ben")
+    assert (ada.send("GET", "/api/board", links.edit, "").header("x-board-state") ?? "") == "free"
+    assert ada.send("POST", "/api/board/claim", links.view, "{}").status == 403
+    assert ada.send("POST", "/api/board/claim", links.edit, "{}").status == 204
+    assert (ada.send("GET", "/api/board", links.edit, "").header("x-board-state") ?? "") == "mine"
+    assert word(ben.send("POST", "/api/board/claim", links.edit, "{}").body, "error") == "owned"
+    assert ada.send("GET", "/api/me/boards", "", "").body.contains("\"name\":\"Old\"")
+}
+
+priv fn agents() needs { Trial } {
+    assert use_tool("", "", "create_board", "{}").contains("needs the token of an account")
+    assert use_tool("bl_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "", "create_board", "{}").contains("not valid any more")
+    let ada = browser()
+    ada.log_in("Ada")
+    let token = ada.text("POST", "/api/me/token", "", "{}", "token")
+    assert token.starts_with("bl_")
+    let made = use_tool(token, "one", "create_board", "{\"by\":\"Claude\"}")
+    assert made.contains("edit_link")
+    let edit = word(made, "edit_link")
+    assert use_tool(token, "two", "read_board", "{\"board\":\"$edit\",\"by\":\"Codex\"}").contains("\"can_edit\":true")
+    assert use_tool(token, "", "read_board", "{\"board\":\"$edit\",\"by\":\"Cursor\"}").contains("\"can_edit\":true")
+    let me = ada.send("GET", "/api/me", "", "").body
+    assert me.contains("\"boards\":1") && me.contains("Claude") && me.contains("Codex") && me.contains("Cursor")
+    // A fourth has to wait, and those who are there go on.
+    assert use_tool(token, "four", "read_board", "{\"board\":\"$edit\"}").contains("3 of 3 agents")
+    assert !use_tool(token, "one", "read_board", "{\"board\":\"$edit\"}").starts_with("!")
+    // One that says goodbye leaves its place.
+    let bye = bl.Req { method: "DELETE", ..bl.Req.post("/mcp", "") }.with_header("authorization", "Bearer $token").with_header("mcp-session-id", "two")
+    assert bl.Web.respond(bye).status == 204
+    assert !use_tool(token, "four", "read_board", "{\"board\":\"$edit\"}").starts_with("!")
+    // The token alone also draws over plain HTTP, and does not open the account.
+    let with = bl.Req.post("/api/board/changes", CHANGE.clone()).with_header("authorization", "Bearer ${server.secret_in(edit)}").with_header("x-blooddraw-token", token)
+    assert bl.Web.respond(with).status == 200
+    assert bl.Web.respond(bl.Req.get("/api/me").with_header("x-blooddraw-token", token)).status == 403
+    // A new token ends the old one, and frees all places.
+    let next = ada.text("POST", "/api/me/token", "", "{}", "token")
+    assert next != token && use_tool(token, "one", "read_board", "{\"board\":\"$edit\"}").contains("not valid any more")
+    assert ada.send("GET", "/api/me", "", "").body.contains("\"agents\":[]")
+    assert !use_tool(next, "five", "read_board", "{\"board\":\"$edit\"}").starts_with("!")
+}
+
+priv fn account() needs { Trial } {
+    let ada = browser()
+    ada.log_in("Ada")
+    let edit = ada.share()
+    let token = ada.text("POST", "/api/me/token", "", "{}", "token")
+    assert ada.send("DELETE", "/api/me", "", "").status == 204
+    assert ada.text("GET", "/api/me", "", "", "email") == ""
+    assert ada.send("GET", "/api/board", edit, "").status == 404
+    assert use_tool(token, "", "create_board", "{}").contains("not valid any more")
+}

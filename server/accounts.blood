@@ -1,0 +1,314 @@
+/// Accounts: who may share drawings and connect agents, and how much of that. People log in with Google.
+///
+/// Whoever has a link may look, without an account. Drawing on a shared board, sharing and agents need one. All of it is
+/// only there when the server was started with a Google client, see `main.blood`. Without one, links are all that counts.
+namespace server
+
+/// What one account may have.
+pub const MOST_BOARDS: u64 = 20
+pub const MOST_AGENTS: u64 = 3
+/// How long an agent counts after its last use. It does not say when it leaves.
+pub const AGENT_NS: u64 = 900_000_000_000
+/// How long a login may take to be fetched by the browser that began it.
+priv const LOGIN_NS: u64 = 120_000_000_000
+priv const MOST_LOGINS: u64 = 100
+/// The name of the scope of the tokens for agents, and how long one is good: as long as it can be.
+const SCOPE: str = "agents"
+const TOKEN_DAYS: i64 = 3650
+
+const TABLES: str = "CREATE TABLE boards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), since_s BIGINT NOT NULL); CREATE INDEX boards_user ON boards (user_id)"
+
+pub fn tables() -> bl.db.Migrations { bl.db.Migrations { owner: "blooddraw", list: [bl.db.Migration { version: 1, name: "boards", up: .Both(TABLES.clone()) }] } }
+
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "boards")
+priv struct Owned {
+    @bl.orm.Model(key: true) id: str
+    user_id: str
+    since_s: i64
+}
+
+/// Someone who is logged in, or whose agent this is.
+pub struct Member { pub id: str, pub name: str, pub email: str }
+
+/// Who sent a request, and the cookies that go back with the answer.
+pub struct Caller { pub member: Option<Member> = .None, pub req: bl.Req = bl.Req {}, pub cookies: Vec<str> = [] }
+
+pub service Accounts {
+    /// Whether there are accounts at all.
+    fn on() -> bool
+    /// Who is logged in in the browser that sent this.
+    fn caller(req: bl.Req) -> Caller from {} fails { bl.Fail }
+    /// The answer to a request for `/auth/...`.
+    fn answer(req: bl.Req) -> bl.Resp
+    /// Whose token this is, or `Unauthorized`.
+    fn holder(token: str) -> Member from {} fails { bl.Fail }
+    /// Makes the token for agents. The one before is worth nothing from now on.
+    fn new_token(user: str) -> str from {} fails { bl.Fail }
+    /// When the token was made, in seconds since 1970, or 0 without one.
+    fn token_since(user: str) -> i64 fails { bl.Fail }
+    /// Whose board it is, or nobody's.
+    fn owner(board: str) -> str from {} fails { bl.Fail }
+    fn own(board: str, user: str) fails { bl.Fail }
+    fn disown(board: str) fails { bl.Fail }
+    fn boards_of(user: str) -> Vec<str> from {} fails { bl.Fail }
+    fn delete(user: str) fails { bl.Fail }
+}
+
+/// No accounts: everything goes by links.
+pub layer Accounts.Off: Accounts {
+    fn on() -> bool { false }
+    fn caller(req: bl.Req) -> Caller fails { bl.Fail } { Caller { req: req.clone() } }
+    fn answer(_req: bl.Req) -> bl.Resp { bl.Fail.NotFound.to_resp() }
+    fn holder(_token: str) -> Member fails { bl.Fail } { fail .Unauthorized }
+    fn new_token(_user: str) -> str fails { bl.Fail } { fail .NotFound }
+    fn token_since(_user: str) -> i64 fails { bl.Fail } { 0 }
+    fn owner(_board: str) -> str fails { bl.Fail } { "" }
+    fn own(_board: str, _user: str) fails { bl.Fail } {}
+    fn disown(_board: str) fails { bl.Fail } {}
+    fn boards_of(_user: str) -> Vec<str> fails { bl.Fail } { [] }
+    fn delete(_user: str) fails { bl.Fail } {}
+}
+
+priv fn broken(e: sql.Error) -> bl.Fail needs { bl.Log } {
+    bl.Log.line("the accounts cannot be read: $e")
+    .ServiceUnavailable
+}
+
+pub bundle Desk = { bl.auth.Providers, bl.Log, std.sys.Clock, std.sys.Random }
+
+/// Accounts in the database that `shared` leads to. Logins that wait for Google go to `logins`, so that nobody else waits.
+pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins): Accounts needs { Desk } {
+    fn on() -> bool { true }
+
+    fn caller(req: bl.Req) -> Caller fails { bl.Fail } {
+        // Most requests come from nobody, and do not need the database.
+        if !(req.header("cookie") ?? "").contains("bl_auth") { return Caller { req: req.clone() } }
+        provide { bl.db.FromShared(shared), bl.auth.SignUp.Anyone, bl.auth.Live(config) } {
+            let session = bl.auth.Auth.session(req)?
+            let known = bl.Req { session, ..req.clone() }
+            let cookies: Vec<str> = []
+            for h in bl.auth.Auth.renew(req, bl.Resp.empty(204)).headers { if h.0 == "set-cookie" { cookies.push(h.1.clone()) } }
+            let member: Option<Member> = if bl.auth.user(known) is .Some(u) { .Some(member_of(u)) } else { .None }
+            Caller { member, req: known, cookies }
+        }
+    }
+
+    fn answer(req: bl.Req) -> bl.Resp {
+        if req.path == "/auth/google/callback" && req.method == "GET" { return logins.wait_for(req) }
+        // The page of this app has a login of its own, and the other paths are not used.
+        if !(req.path == "/auth/google" || req.path == "/auth/logout") { return bl.Fail.NotFound.to_resp() }
+        provide { bl.db.FromShared(shared), bl.auth.SignUp.Anyone, bl.auth.Live(config) } {
+            bl.auth.routes(req) { _ => bl.Fail.NotFound.to_resp() }
+        }
+    }
+
+    fn holder(token: str) -> Member fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            member_of(bl.auth.require_scope(bl.Req.get("/").with_header("authorization", "Bearer $token"), SCOPE)?)
+        }
+    }
+
+    fn new_token(user: str) -> str fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            bl.auth.revoke_tokens(user)?
+            bl.auth.create_token(user, "Agents", [SCOPE], TOKEN_DAYS)?.token.clone()
+        }
+    }
+
+    fn token_since(user: str) -> i64 fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let all = bl.auth.tokens(user)?
+            if all.is_empty() { 0 } else { all[0].created_s }
+        }
+    }
+
+    fn owner(board: str) -> str fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let row = bl.orm.from<Owned>().filter(Owned.c().id.is(board)).first() catch { e => fail broken(e) }
+            if row is .Some(o) { o.user_id.clone() } else { "" }
+        }
+    }
+
+    fn own(board: str, user: str) fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let _ = bl.orm.insert(Owned { id: board.clone(), user_id: user.clone(), since_s: std.sys.Clock.wall().ns / 1_000_000_000 }) catch { e => fail broken(e) }
+        }
+    }
+
+    fn disown(board: str) fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let _ = bl.orm.delete<Owned>().filter(Owned.c().id.is(board)).run() catch { e => fail broken(e) }
+        }
+    }
+
+    fn boards_of(user: str) -> Vec<str> fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let c = Owned.c()
+            let rows = bl.orm.from<Owned>().filter(c.user_id.is(user)).order(c.since_s.desc()).order(c.id.asc()).all() catch { e => fail broken(e) }
+            rows.map { r => r.id.clone() }
+        }
+    }
+
+    fn delete(user: str) fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let _ = bl.orm.delete<Owned>().filter(Owned.c().user_id.is(user)).run() catch { e => fail broken(e) }
+            bl.auth.delete_user(user)?
+        }
+    }
+}
+
+priv fn member_of(u: bl.auth.User) -> Member { Member { id: u.id.clone(), name: u.name.clone(), email: u.email.clone() } }
+
+// ── Logging in ──
+
+priv struct Login { since: u64, done: Option<bl.Resp> }
+
+priv struct LoginJob { key: str, req: bl.Req }
+
+/// Logins for which Google is asked. That can take seconds, and the server does one thing at a time. So a task of its own
+/// asks, and the browser comes back for the answer.
+pub struct Logins {
+    priv all: std.sync.Mutex<Map<str, Login>>
+    priv jobs: std.sync.Channel<LoginJob>
+}
+
+pub fn Logins.new() -> Logins { Logins { all: std.sync.Mutex.new(Map.new<str, Login>()), jobs: std.sync.Channel.new<LoginJob>(MOST_LOGINS) } }
+
+/// The answer, when it is there, and otherwise a page that asks again in a second.
+priv fn Logins.wait_for(l: Logins, req: bl.Req) -> bl.Resp needs { std.sys.Clock } {
+    // Only the browser that began has the cookie, and so the key.
+    let key = std.enc.hex_str(std.crypto.sha256("${req.header("cookie") ?? ""}\n${req.raw_query}"))
+    let now = std.sys.Clock.now()
+    let (done, begin): (Option<bl.Resp>, bool) = l.all.with() { mut all =>
+        for old in all.keys() {
+            if all.get_view(old) is .Some(one) { if one.since + LOGIN_NS < now { let _ = all.remove(old) } }
+        }
+        if all.remove(key) is .Some(one) {
+            if one.done.is_some() { return (one.done.clone(), false) }
+            all.insert(key.clone(), move one)
+            return (.None, false)
+        }
+        if all.len() >= MOST_LOGINS { return (.Some(bl.Fail.ServiceUnavailable.to_resp()), false) }
+        all.insert(key.clone(), Login { since: now, done: .None })
+        (.None, true)
+    }
+    if done is .Some(resp) { return resp.clone() }
+    if begin { let _ = l.jobs.try_send(LoginJob { key, req: req.clone() }) }
+    bl.Resp.html(200, WAITING.clone()).with_header("refresh", "1").with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer").with_header("content-security-policy", POLICY)
+}
+
+/// Asks Google for one login after the other, until the server stops.
+pub fn Logins.work(l: Logins, config: bl.auth.Config) needs { Desk, sql.Db } {
+    loop {
+        let job = l.jobs.recv() ?? return
+        let resp = provide { bl.auth.SignUp.Anyone, bl.auth.Live(config) } { bl.auth.routes(job.req) { _ => bl.Fail.NotFound.to_resp() } }
+        l.all.with() { mut all => if all.remove(job.key) is .Some(one) { all.insert(job.key.clone(), Login { since: one.since, done: .Some(told(job.req, resp)) }) } }
+    }
+}
+
+pub fn Logins.stop(l: Logins) { l.jobs.close() }
+
+pub fn Logins.end(move l: Logins) {
+    let Logins { all, jobs } = move l
+    let _ = std.sync.Mutex.into_inner(move all)
+    std.sync.Channel.close_drain(move jobs) { move _job => () }
+}
+
+/// A login that did not work leads back to the page, which says so. Cookies stay as they are.
+priv fn told(req: bl.Req, resp: bl.Resp) -> bl.Resp {
+    if resp.status < 400 { return resp.clone() }
+    let why = if req.query("code").is_none() { "cancelled" } else if resp.status == 400 { "expired" } else { "failed" }
+    let back = bl.Resp.empty(303).with_header("location", "/?login=$why").with_header("cache-control", "no-store")
+    for h in resp.headers { if h.0 == "set-cookie" { back = back.with_added_header("set-cookie", h.1) } }
+    back
+}
+
+const WAITING: str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Logging in</title><style>:root{color-scheme:light dark}body{display:flex;align-items:center;justify-content:center;gap:10px;height:90vh;margin:0;font:16px/1.4 system-ui,sans-serif}i{width:16px;height:16px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:t .8s linear infinite}@keyframes t{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){i{animation-duration:4s}}</style><i></i><span role=\"status\">Logging in</span></html>"
+
+// ── Agents ──
+
+/// An agent that used its account lately.
+@derive(std.Json)
+pub struct AgentSeen { pub name: str, pub seconds: u64 }
+
+priv struct AgentKept { key: str, name: str, last: u64 }
+
+/// The agents in use, by account. Only in memory: after a start of the server, each counts again from its next use.
+pub service Agents {
+    /// Notes that an agent is used. False when all places of the account are taken by others.
+    fn use_one(user: str, key: str, name: str) -> bool
+    fn leave(user: str, key: str)
+    fn seen(user: str) -> Vec<AgentSeen>
+    fn forget(user: str)
+}
+
+pub layer Agents.Memory: Agents needs { std.sys.Clock } {
+    let all: std.sync.Mutex<Map<str, Vec<AgentKept>>> = std.sync.Mutex.new(Map.new<str, Vec<AgentKept>>())
+
+    fn use_one(user: str, key: str, name: str) -> bool {
+        let now = std.sys.Clock.now()
+        all.with() { mut all =>
+            let (kept, room) = with_one(here_at(all.remove(user) ?? [], now), AgentKept { key: key.clone(), name: name.clone(), last: now })
+            all.insert(user.clone(), kept)
+            room
+        }
+    }
+
+    fn leave(user: str, key: str) {
+        all.with() { mut all =>
+            let kept: Vec<AgentKept> = []
+            for one in all.remove(user) ?? [] { if one.key != key { kept.push(one.clone()) } }
+            if !kept.is_empty() { all.insert(user.clone(), kept) }
+        }
+    }
+
+    fn seen(user: str) -> Vec<AgentSeen> {
+        let now = std.sys.Clock.now()
+        all.with() { mut all =>
+            let here = here_at(all.remove(user) ?? [], now)
+            let out = here.map { one => AgentSeen { name: one.name.clone(), seconds: (now - one.last) / 1_000_000_000 } }
+            if !here.is_empty() { all.insert(user.clone(), here) }
+            out
+        }
+    }
+
+    fn forget(user: str) { all.with() { mut all => let _ = all.remove(user) } }
+}
+
+/// Those who still have their place at this time.
+priv fn here_at(list: [AgentKept], now: u64) -> Vec<AgentKept> {
+    let out: Vec<AgentKept> = []
+    for one in list { if now < one.last + AGENT_NS { out.push(one.clone()) } }
+    out
+}
+
+/// The list with this agent in its place, or in a new one if there is room.
+priv fn with_one(list: [AgentKept], new: AgentKept) -> (Vec<AgentKept>, bool) {
+    let out: Vec<AgentKept> = []
+    for one in list { if one.key != new.key { out.push(one.clone()) } }
+    let room = out.len() < list.len() || list.len() < MOST_AGENTS
+    if room { out.push(new.clone()) }
+    (out, room)
+}
+
+// ── Starting ──
+
+pub fn open_tables() needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.db.MigrationError } { let _ = bl.db.migrate([bl.auth.migrations(), tables()])? }
+
+/// Asks Google in a task of its own for as long as `body` runs. Put `bl.server.graceful` around it.
+@inline
+pub fn with_logins<R>(shared: bl.db.Shared, config: bl.auth.Config, body: Logins -> R from { body } fails E) -> R needs { Desk, std.tasks.Tasks } fails { E } {
+    let logins = Logins.new()
+    defer logins.end()
+    scope {
+        let asking = fork { ask_google(shared, config, logins) }
+        defer {
+            logins.stop()
+            std.tasks.Task.join_ok(move asking)
+        }
+        body(logins)?
+    }
+}
+
+priv fn ask_google(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins) needs { Desk } { provide { bl.db.FromShared(shared) } { logins.work(config) } }

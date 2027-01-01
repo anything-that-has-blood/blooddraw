@@ -58,22 +58,137 @@ priv fn need_json(req: bl.Req) fails { bl.Fail } {
     if !(req.header("content-type") ?? "").starts_with("application/json") { fail .UnsupportedMediaType }
 }
 
-pub fn api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
-    let resp = answer_api(req, who)?
-    resp.with_default_header("cache-control", "no-store")
+/// The header in which a program sends the token of its account, next to the secret of a board.
+pub const TOKEN_HEADER: str = "x-blooddraw-token"
+
+pub bundle House = { Boards, Gate, Accounts, Agents, bl.Live }
+
+pub fn api(req: bl.Req, who: str) -> bl.Resp needs { House } fails { bl.Fail } {
+    let token = req.header(TOKEN_HEADER) ?? ""
+    let caller = if token != "" && Accounts.on() { Caller { member: .Some(Accounts.holder(token)?), req: req.clone() } } else { Accounts.caller(req)? }
+    let resp = bl.recover(try answer_api(req, who, caller)).with_default_header("cache-control", "no-store")
+    for c in caller.cookies { resp = resp.with_added_header("set-cookie", c) }
+    resp
 }
 
-priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Live } fails { bl.Fail } {
+/// Something that the person can do something about. `error` tells the page what to offer.
+priv fn sorry(status: u16, error: str, message: str) -> bl.Resp { bl.Resp.json(status, Reason { error: error.clone(), message: message.clone() }) }
+
+priv fn log_in_first(what: str) -> bl.Resp { sorry(401, "login", "Log in to $what.") }
+
+pub fn too_many_boards() -> str { "You have $MOST_BOARDS of $MOST_BOARDS shared drawings. Stop sharing one to share another." }
+
+/// What this link allows to this person. With accounts, only those who are logged in may draw.
+priv fn allowed(pass: Pass, caller: Caller) -> Pass needs { Accounts } {
+    Pass { edit: pass.edit && (!Accounts.on() || caller.member.is_some()), ..pass.clone() }
+}
+
+/// The boards of an account that are still there. Boards that nobody used are deleted, and then count no more.
+pub fn boards_of(user: str) -> Vec<str> needs { Boards, Accounts } fails { bl.Fail } {
+    let out: Vec<str> = []
+    for id in Accounts.boards_of(user)? {
+        match (try Boards.of(id)) {
+            .Ok(_) => out.push(id.clone())
+            .Err(.NotFound) => Accounts.disown(id)?
+            .Err(e) => fail e
+        }
+    }
+    out
+}
+
+/// Gives a new board to its owner. Without one, it is not kept.
+pub fn give(links: Links, user: str) needs { Boards, Accounts } fails { bl.Fail } {
+    let pass = Boards.enter(links.edit)?
+    Accounts.own(pass.board, user) catch { e => { Boards.remove(pass) ?? (); fail e } }
+}
+
+/// Whether this person may stop sharing and make new links. A board without an owner is as free as it was before accounts.
+priv fn may_rule(pass: Pass, caller: Caller) -> bool needs { Accounts } fails { bl.Fail } {
+    let owner = Accounts.owner(pass.board)?
+    owner == "" || (caller.member is .Some(m) && m.id == owner)
+}
+
+@derive(std.Json)
+priv struct Me {
+    accounts: bool
+    name: str = ""
+    email: str = ""
+    csrf: str = ""
+    boards: u64 = 0
+    most_boards: u64 = MOST_BOARDS
+    agents: Vec<AgentSeen> = []
+    most_agents: u64 = MOST_AGENTS
+    /// When the token for agents was made, in seconds since 1970, or 0 without one.
+    token_since: i64 = 0
+}
+
+@derive(std.Json)
+priv struct Mine { id: str, name: str }
+
+@derive(std.Json)
+priv struct MineAll { boards: Vec<Mine> }
+
+@derive(std.Json)
+priv struct TokenText { token: str }
+
+/// What somebody does with their account.
+priv fn answer_me(req: bl.Req, caller: Caller) -> bl.Resp needs { House } fails { bl.Fail } {
+    let me = caller.member ?? return if req.path == "/api/me" && req.method == "GET" { bl.Resp.json(200, Me { accounts: Accounts.on() }) } else { log_in_first("see your account") }
+    // A token is for drawing, and not for the account itself.
+    let session = caller.req.session ?? fail .Forbidden
+    bl.require_csrf(caller.req)?
+    let board = "/api/me/boards/"
+    if req.method == "DELETE" && req.path.starts_with(board) {
+        let id: str = req.path[board.len()..].clone()
+        if Accounts.owner(id)? != me.id { fail .NotFound }
+        Boards.remove(Boards.of(id)?)?
+        Accounts.disown(id)?
+        return bl.Resp.empty(204)
+    }
+    match (req.method, req.path) {
+        ("GET", "/api/me") => bl.Resp.json(200, Me {
+            accounts: true, name: me.name.clone(), email: me.email.clone(), csrf: bl.csrf_token(session)
+            boards: boards_of(me.id)?.len(), agents: Agents.seen(me.id), token_since: Accounts.token_since(me.id)?
+        })
+        ("GET", "/api/me/boards") => {
+            let all: Vec<Mine> = []
+            for id in boards_of(me.id)? { all.push(Mine { id: id.clone(), name: Boards.name_of(id)? }) }
+            bl.Resp.json(200, MineAll { boards: all })
+        }
+        ("POST", "/api/me/token") => {
+            let token = Accounts.new_token(me.id)?
+            // Agents with the token from before are cut off, so their places are free.
+            Agents.forget(me.id)
+            bl.Resp.json(201, TokenText { token })
+        }
+        ("DELETE", "/api/me") => {
+            for id in boards_of(me.id)? { Boards.remove(Boards.of(id)?)? }
+            Accounts.delete(me.id)?
+            Agents.forget(me.id)
+            bl.Resp.empty(204)
+        }
+        _ => fail .NotFound
+    }
+}
+
+priv fn answer_api(req: bl.Req, who: str, caller: Caller) -> bl.Resp needs { House } fails { bl.Fail } {
+    if req.path == "/api/me" || req.path.starts_with("/api/me/") { return answer_me(req, caller)? }
     if req.path == "/api/boards" {
         if req.method != "POST" { fail .MethodNotAllowed("POST") }
         need_json(req)?
         let want = req.json<NewBoard>()?
+        if Accounts.on() {
+            let me = caller.member ?? return log_in_first("share this drawing")
+            if boards_of(me.id)?.len() >= MOST_BOARDS { return sorry(409, "boards", too_many_boards()) }
+        }
         if !Gate.may_create(who) { return refusal(429, Gate.why_no_board(who)) }
         let links = Boards.create(want.name, want.first)?
+        if caller.member is .Some(me) { give(links, me.id)? }
         return bl.Resp.json(201, LinksText { edit: links.edit, view: links.view })
     }
     let secret = secret_of(req)
-    let pass = Boards.enter(secret)?
+    let real = Boards.enter(secret)?
+    let pass = allowed(real, caller)
     let image = "/api/board/images/"
     if req.path.starts_with(image) {
         let name: str = req.path[image.len()..].clone()
@@ -87,9 +202,30 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
         }
     }
     match (req.method, req.path) {
-        ("GET", "/api/board") => bl.Resp { body: Boards.whole(pass)? }.with_header("content-type", "application/json")
+        ("GET", "/api/board") => {
+            let state = if real.edit && !pass.edit { "login" } else if !pass.edit || !Accounts.on() { "shared" } else {
+                let owner = Accounts.owner(pass.board)?
+                if owner == "" { "free" } else if caller.member is .Some(m) && m.id == owner { "mine" } else { "shared" }
+            }
+            bl.Resp { body: Boards.whole(pass)? }.with_header("content-type", "application/json").with_header("x-board-state", state)
+        }
+        // Somebody takes a board without an owner into their account.
+        ("POST", "/api/board/claim") => {
+            need_json(req)?
+            let me = caller.member ?? return log_in_first("add this drawing to your account")
+            if !pass.edit { fail .Forbidden }
+            let owner = Accounts.owner(pass.board)?
+            if owner != "" && owner != me.id { return sorry(409, "owned", "This drawing is already in another account.") }
+            if owner == "" {
+                if boards_of(me.id)?.len() >= MOST_BOARDS { return sorry(409, "boards", too_many_boards()) }
+                Accounts.own(pass.board, me.id)?
+            }
+            bl.Resp.empty(204)
+        }
         ("DELETE", "/api/board") => {
+            if !may_rule(pass, caller)? { return sorry(403, "owner", "Only the owner of this drawing can stop sharing it.") }
             Boards.remove(pass)?
+            Accounts.disown(pass.board)?
             bl.Resp.empty(204)
         }
         ("GET", "/api/board/events") => {
@@ -132,10 +268,11 @@ priv fn answer_api(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, bl.Li
             bl.Resp.empty(204)
         }
         ("GET", "/api/board/links") => {
-            if !pass.edit { fail .Forbidden }
+            if !real.edit { fail .Forbidden }
             bl.Resp.json(200, LinksText { edit: secret.clone(), view: view_of(secret) })
         }
         ("POST", "/api/board/links") => {
+            if !may_rule(pass, caller)? { return sorry(403, "owner", "Only the owner of this drawing can make new links.") }
             let links = Boards.relink(pass)?
             bl.Resp.json(200, LinksText { edit: links.edit, view: links.view })
         }

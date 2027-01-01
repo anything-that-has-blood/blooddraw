@@ -1,0 +1,73 @@
+/// Runs the server as `server.main` does, but with a Google that lets everybody in as whom they choose:
+///
+///   rehearsal [PORT] [FOLDER]
+///
+/// It only listens on this computer, and needs no Google client.
+namespace rehearsal
+
+/// The page that stands in for Google's.
+const GOOGLE: str = "/auth/pretend"
+
+/// Sends people to the pretend Google instead of the real one. All else is as it is.
+pub layer Rehearsed: server.Accounts needs { server.Accounts } {
+    fn on() -> bool { server.Accounts.on() }
+    fn caller(req: bl.Req) -> server.Caller fails { bl.Fail } { server.Accounts.caller(req)? }
+    fn answer(req: bl.Req) -> bl.Resp {
+        if req.path == GOOGLE { return choose(req) }
+        let resp = server.Accounts.answer(req)
+        let to = resp.header("location") ?? return resp
+        if !to.starts_with("https://accounts.google.com/") { return resp }
+        resp.with_header("location", "$GOOGLE?${to.split("?")[1]}")
+    }
+    fn holder(token: str) -> server.Member fails { bl.Fail } { server.Accounts.holder(token)? }
+    fn new_token(user: str) -> str fails { bl.Fail } { server.Accounts.new_token(user)? }
+    fn token_since(user: str) -> i64 fails { bl.Fail } { server.Accounts.token_since(user)? }
+    fn owner(board: str) -> str fails { bl.Fail } { server.Accounts.owner(board)? }
+    fn own(board: str, user: str) fails { bl.Fail } { server.Accounts.own(board, user)? }
+    fn disown(board: str) fails { bl.Fail } { server.Accounts.disown(board)? }
+    fn boards_of(user: str) -> Vec<str> fails { bl.Fail } { server.Accounts.boards_of(user)? }
+    fn delete(user: str) fails { bl.Fail } { server.Accounts.delete(user)? }
+}
+
+/// A link for each person. What Google would say about them goes into the code.
+priv fn choose(req: bl.Req) -> bl.Resp {
+    let state = bl.escape_html(req.query("state") ?? "")
+    let list = ""
+    for who in ["Ada", "Ben"] {
+        let code = std.enc.base64_str("sub=$who&email=${who.lower()}@example.com&name=$who&nonce=${req.query("nonce") ?? ""}", .UrlNoPad)
+        list = "$list<p><a id=\"$who\" href=\"/auth/google/callback?state=$state&amp;code=$code\">Log in as $who</a>"
+    }
+    bl.Resp.html(200, "<!doctype html><title>Pretend Google</title><h1>Pretend Google</h1>$list<p><a id=\"cancel\" href=\"/auth/google/callback?state=$state&amp;error=access_denied\">Cancel</a>")
+}
+
+/// Answers for Google when the server asks who somebody is. It takes as long as Google may take.
+pub layer Pretend: bl.auth.Providers needs { std.sys.Clock } {
+    fn send(req: http.ClientRequest) -> http.ClientResponse fails { bl.Fail } {
+        let form = match req.body { .Text { data } => bl.Req { raw_query: data.clone(), ..bl.Req {} }, _ => fail .BadGateway }
+        let code = std.enc.base64_decode_vec(form.query("code") ?? "", .UrlNoPad) ?? fail .BadGateway
+        let said = bl.Req { raw_query: std.text.from_utf8(code) ?? "", ..bl.Req {} }
+        std.sys.Clock.sleep(std.time.nanos(300_000_000))
+        let claims = "{\"iss\":\"https://accounts.google.com\",\"aud\":\"pretend\",\"azp\":\"pretend\",\"sub\":\"${said.query("sub") ?? ""}\",\"nonce\":\"${said.query("nonce") ?? ""}\",\"exp\":99999999999,\"email\":\"${said.query("email") ?? ""}\",\"email_verified\":true,\"name\":\"${said.query("name") ?? ""}\",\"picture\":\"\"}"
+        http.ClientResponse { status: 200, body: std.slice.to_vec(std.bytes.of_str("{\"access_token\":\"x\",\"id_token\":\"e30.${std.enc.base64_str(claims, .UrlNoPad)}.c2ln\"}")) }
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict, sql.Error, bl.db.MigrationError } {
+    let args = std.os.args()
+    let port = (std.num.parse_u64(args.get_cloned(0) ?? "8080") ?? 8080).to_u16()
+    let folder = args.get_cloned(1) ?? "data"
+    let config = server.login_with("http://localhost:$port", "pretend", "pretend")?
+    std.sys.Fs.make_dir_all(folder)?
+    provide { bl.Log.Stderr, std.tasks.PoolTasks, Pretend, sql.sqlite.Open("$folder/accounts.db", sql.sqlite.OpenOptions { readers: 1 }) } {
+        server.open_tables()?
+        bl.server.graceful() { bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared => listen_with(shared, config, port, folder)? } }
+    }
+}
+
+priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
+    server.with_logins(shared, config) { logins => listen_to(shared, config, logins, port, folder)? }
+}
+
+priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, port: u16, folder: str) needs { std.sys.Host, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
+    provide { server.Accounts.Live(shared, config, logins), Rehearsed } { server.listen([127, 0, 0, 1], port, folder)? }
+}

@@ -2,7 +2,8 @@
 ///
 ///   server [ADDRESS] [PORT] [FOLDER]      defaults to 127.0.0.1 8080 data
 ///
-/// Boards are kept in FOLDER.
+/// Boards are kept in FOLDER. With GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment, people log in with Google
+/// to share and to draw on shared boards, and accounts are kept there too. URL is then the address that visitors see.
 namespace server
 
 const SITE: str = "site"
@@ -12,7 +13,7 @@ const FONTS: str = "site/fonts"
 const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 /// `site` is the folder with the page.
-pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std.sys.Clock, Boards, Gate, Easel, bl.Live } {
+pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std.sys.Clock, House, Easel } {
     fn respond(req: bl.Req) -> bl.Resp {
         let who = visitor_of(req)
         // Whoever asks too much is turned away before any work is done, and without a line in the log.
@@ -39,16 +40,18 @@ pub layer App(site: str): bl.Web needs { std.sys.Fs, bl.Log, std.sys.Random, std
 priv fn loggable(path: str) -> str {
     if path.starts_with("/mcp/") { return "/mcp/-" }
     if path.starts_with("/b/") { return "/b/-" }
+    if path.starts_with("/api/me/boards/") { return "/api/me/boards/-" }
     if path.starts_with("/api/board/images/") { return "/api/board/images/-" }
     if path.len() > 60 { return "/-" }
     path.clone()
 }
 
-priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
+priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, std.sys.Random, House, Easel } fails { bl.Fail } {
     if req.path == "/health" { return bl.Resp.text(200, "ok") }
     if !Gate.is_open() { return refusal_to(req, 503, Gate.why(who)) }
     if req.path == "/api/build" { return bl.Resp.text(200, build_of(site)).with_header("cache-control", "no-store") }
     if req.path.starts_with("/api/") { return api(req, who)? }
+    if req.path.starts_with("/auth/") { return Accounts.answer(req) }
     if wants_guide(req) { return guide(req) }
     if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
@@ -84,7 +87,7 @@ priv fn build_of(site: str) -> str needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
         let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
@@ -106,10 +109,46 @@ pub fn main() -> u8 {
 }
 
 /// Listens until the process is told to stop.
-priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, http.RouteConflict, sql.Error, bl.db.MigrationError } {
+    let id = std.sys.Env.var("GOOGLE_CLIENT_ID") ?? ""
+    let secret = std.sys.Env.var("GOOGLE_CLIENT_SECRET") ?? ""
+    provide { bl.Log.Stderr } {
+        if id == "" || secret == "" {
+            provide { Accounts.Off } { listen(address, port, folder)? }
+            return
+        }
+        let config = login_with(std.sys.Env.var("URL") ?? "http://localhost:$port", id, secret)?
+        provide { tls.Unaudited, crypto.Unaudited, bl.auth.Providers.Live(2) } {
+            std.sys.Fs.make_dir_all(folder)?
+            provide { sql.sqlite.Open("$folder/accounts.db", sql.sqlite.OpenOptions { readers: 1 }) } {
+                open_tables()?
+                bl.server.graceful() {
+                    bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+                        listen_with(shared, config, address, port, folder)?
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn login_with(url: str, id: str, secret: str) -> bl.auth.Config fails { std.sys.IoError } {
+    bl.auth.config(url, [bl.auth.google(id, std.Redacted.new(secret.clone()))])?
+}
+
+priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, Desk } fails { std.sys.IoError, http.RouteConflict } {
+    with_logins(shared, config) { logins => listen_to(shared, config, logins, address, port, folder)? }
+}
+
+priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, Desk } fails { std.sys.IoError, http.RouteConflict } {
+    provide { Accounts.Live(shared, config, logins) } { listen(address, port, folder)? }
+}
+
+/// Serves the site and the boards, until the process is told to stop.
+pub fn listen(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, bl.Log, Accounts } fails { std.sys.IoError, http.RouteConflict } {
     let topics = http.SseHubConfig { max_topics_per_conn: 3 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 400, waiting: 2_500_000 }
-    provide { bl.Log.Stderr, http.SseHub.Memory(topics), Welcome, bl.server.Sender, Easel.One(FONTS), Boards.Disk(folder.clone(), DAYS_KEPT), Gate.Disk(folder.clone()), App(SITE) } {
+    provide { http.SseHub.Memory(topics), Welcome, bl.server.Sender, Easel.One(FONTS), Boards.Disk(folder.clone(), DAYS_KEPT), Gate.Disk(folder.clone()), Agents.Memory, App(SITE) } {
         bl.server.serve_live_on(address, port, limits)?
     }
 }
@@ -131,7 +170,7 @@ priv fn parse_address(text: str) -> Option<[u8; 4]> {
 }
 
 test "the site is served, and nothing else" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         std.sys.write_text("secret", "no")?
@@ -154,7 +193,7 @@ test "the site is served, and nothing else" {
 }
 
 test "who asks too much is turned away, and others are not" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), Accounts.Off, Agents.Memory, App(SITE) } {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/index.html", "home")?
         let one = bl.Req.get("/").with_header("fly-client-ip", "1.2.3.4")
@@ -170,7 +209,7 @@ test "who asks too much is turned away, and others are not" {
 }
 
 test "everybody is told when the day is used up" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), Accounts.Off, Agents.Memory, App(SITE) } {
         Gate.sent("somebody", DAY_BYTES, 0)
         let no = bl.Web.respond(bl.Req.get("/api/board"))
         assert no.status == 503 && no.body.contains("midnight UTC") && no.header("retry-after").is_some()
@@ -180,7 +219,7 @@ test "everybody is told when the day is used up" {
 }
 
 test "a packed file is sent to whoever can unpack it" {
-    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
         std.sys.Fs.make_dir_all(SITE)?
         std.sys.write_text("site/page.js", "long")?
         std.sys.write_text("site/page.js.gz", "short")?

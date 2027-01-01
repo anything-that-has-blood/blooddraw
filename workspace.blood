@@ -1,8 +1,9 @@
 Workspace {
-    members: ["app", "checks", "cli", "server"]
+    members: ["app", "checks", "cli", "rehearsal", "server"]
     toolchain: "0.0.30"
     grants: [
         Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
         Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Random, .Stdio] }
     ]
 }

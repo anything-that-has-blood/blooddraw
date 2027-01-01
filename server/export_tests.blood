@@ -2,7 +2,7 @@ namespace server
 
 test "a board can be loaded as a file, and only with its link" {
     provide { Bench } {
-        provide { Easel.One("web/fonts"), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One("web/fonts"), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let links = begin_board()?
             let _ = use_tool("/mcp", "draw", "{\"board\":\"${links.edit}\",\"shapes\":[{\"id\":\"a\",\"type\":\"rectangle\",\"text\":\"Hello <b>\"}]}")?
             let png = bl.Web.respond(bl.Req.get("/b/${links.view}/drawing.png?size=300"))

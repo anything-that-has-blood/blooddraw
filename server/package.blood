@@ -14,6 +14,25 @@ Package {
             source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.23.0", path: "packages/server" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
+        Dep {
+            name: "bl.auth"
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.22.1", path: "packages/auth" }
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.db"
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.22.1", path: "packages/db" }
+            caps: [.Clock, .Net, .Scheduler]
+        }
+        Dep {
+            name: "bl.orm"
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", tag: "v0.22.1", path: "packages/orm" }
+            caps: [.Clock]
+        }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "crypto", source: .Blood }
         Dep { name: "brotli", source: .Blood }
         Dep { name: "image", source: .Blood }
         Dep { name: "jsonrpc", source: .Blood }

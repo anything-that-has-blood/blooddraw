@@ -3,6 +3,9 @@
 /// An agent sends JSON-RPC to `/mcp` and gets JSON back. It comes to a board as a person does: somebody gives it the
 /// link, or it makes a new one. Nothing here tells which boards there are.
 /// `/mcp/SECRET` is for one board only: the secret is the end of its link, and also works as a bearer token.
+///
+/// With accounts, an agent needs the token of one, which starts with `bl_`: as a bearer token, in `/mcp/TOKEN` for programs
+/// that only take an address, or in the header `x-blooddraw-token`. Many agents can use one token, and a few at a time.
 namespace server
 
 const VERSIONS: [str; 4] = ["2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05"]
@@ -42,12 +45,55 @@ const SHAPE: str = r##"{"type":"object","properties":{
 /// What an agent is told when something does not work. It is no mistake of the server.
 pub struct Sorry { pub why: str }
 
-pub fn mcp(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, Easel, bl.Live } fails { bl.Fail } {
+/// The token of an account and the secret of a board in a request, or "" for what is not there.
+priv fn keys_in(req: bl.Req) -> (str, str) {
+    let token = req.header(TOKEN_HEADER) ?? ""
+    let secret = ""
+    for key in [secret_of(req), if req.path.starts_with("/mcp/") { req.path[5..].clone() } else { "" }] {
+        if key.starts_with("bl_") { token = key.clone() } else if key != "" { secret = key.clone() }
+    }
+    (token, secret)
+}
+
+/// Tells the agents of one account apart. Each gets a session when it begins. Plain HTTP has none, so there its name counts.
+priv fn agent_key(req: bl.Req, name: str) -> str {
+    let session = req.header(SESSION) ?? ""
+    if session != "" && session.len() <= 64 { session } else { "- $name" }
+}
+
+const SESSION: str = "mcp-session-id"
+
+/// Whose agent this is, or nobody's.
+priv fn holder_of(token: str) -> Option<Member> needs { Accounts } fails { bl.Fail } {
+    if token == "" || !Accounts.on() { return .None }
+    match (try Accounts.holder(token)) {
+        .Ok(m) => .Some(m.clone())
+        .Err(.Unauthorized) => .None
+        .Err(e) => fail e
+    }
+}
+
+/// Lets an agent go on when its account has a place for it.
+priv fn admit(req: bl.Req, token: str, holder: Option<Member>, args: std.json.DocNode) needs { Accounts, Agents, Gate } fails { Sorry } {
+    if !Accounts.on() { return }
+    let place = "${home_of(req)}/#usage"
+    let me = holder ?? fail Sorry { why: if token == "" { "Blooddraw needs the token of an account. Ask the person to log in at $place, create a token there, and connect you again with it." } else { "This token is not valid any more. Ask the person for the current one from $place, and to connect you again with it." } }
+    let name = agent_name(req, args)
+    if !Gate.may_call(me.id) { fail why(.TooManyRequests) }
+    if !Agents.use_one(me.id, agent_key(req, name), name) { fail Sorry { why: "$MOST_AGENTS of $MOST_AGENTS agents are connected to this account. A place is free 15 minutes after an agent was last used. The person sees them at $place." } }
+}
+
+pub fn mcp(req: bl.Req, who: str) -> bl.Resp needs { House, Easel, std.sys.Random } fails { bl.Fail } {
+    let (token, secret) = keys_in(req)
+    if req.method == "DELETE" && req.header(SESSION).is_some() {
+        // The agent ends its session.
+        if holder_of(token)? is .Some(me) { Agents.leave(me.id, agent_key(req, "")) }
+        return bl.Resp.empty(204)
+    }
     if req.method != "POST" { fail .MethodNotAllowed("POST") }
     // No page of another website can send this, because browsers ask first, and the answer to that is no.
     need_json(req)?
     if req.header("origin") is .Some(from) { if from != home_of(req) { fail .Forbidden } }
-    let secret = if req.path.starts_with("/mcp/") { req.path[5..].clone() } else { secret_of(req) }
     if secret != "" { let _ = Boards.enter(secret)? }
     let parsed = try jsonrpc.parse_message(req.body)
     let .Ok(message) = parsed else {
@@ -56,11 +102,15 @@ pub fn mcp(req: bl.Req, who: str) -> bl.Resp needs { Boards, Gate, Easel, bl.Liv
     let .Request { request } = message else { return bl.Resp.empty(202) }
     let params = std.json.Doc.parse(request.params ?? "{}") ?? fail .BadRequest
     let answer: str = match request.method {
-        "initialize" => greet(params.root())
+        "initialize" => {
+            let id = std.text.to_hex(std.sys.Random.bytes(16) ?? fail .Internal)
+            return rpc(jsonrpc.Response { id: request.id.clone(), outcome: .Result { raw: greet(params.root()) } })?.with_header(SESSION, id)
+        }
         "ping" => "{}"
         "tools/list" => tools(secret == "")
         "tools/call" => {
-            let r = try call(req, who, secret, params.root())
+            let holder = holder_of(token)?
+            let r = try call(req, who, token, holder, secret, params.root())
             match move r {
                 .Ok(content) => "{\"content\":[$content]}"
                 .Err(e) => "{\"content\":[${text_part(e.why)}],\"isError\":true}"
@@ -182,17 +232,23 @@ priv fn announce(req: bl.Req, pass: Pass, args: std.json.DocNode, changes: [str]
 }
 
 /// Carries out a tool, and gives the content of the answer.
-priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> str needs { Boards, Gate, Easel, bl.Live } fails { Sorry } {
+priv fn call(req: bl.Req, who: str, token: str, holder: Option<Member>, secret: str, params: std.json.DocNode) -> str needs { House, Easel } fails { Sorry } {
     let name = word_in(params, "name")
     let none = std.json.Doc.parse("{}") ?? fail Sorry { why: "" }
     let given = params.get("arguments")
     let args = if given is .Some(v) { v } else { none.root() }
+    admit(req, token, holder, args)?
     if name == "create_board" && secret == "" {
         // What is wrong with the shapes comes out before there is a board. They get the first block of ids.
         let first: Option<blooddraw.Drawn> = .None
         if args.get("shapes").is_some() { first = .Some(must_be_right(Easel.draw(EMPTY, 1, args.encode(), false))?) }
+        if holder is .Some(me) {
+            let have = boards_of(me.id) catch { e => fail why(e) }
+            if have.len() >= MOST_BOARDS { fail Sorry { why: "This account has $MOST_BOARDS of $MOST_BOARDS shared drawings. The person can stop sharing one at ${home_of(req)}/#usage, or give you the edit link of a board that is there." } }
+        }
         if !Gate.may_create(who) { fail Sorry { why: Gate.why_no_board(who).text } }
         let links = Boards.create(word_in(args, "name"), 1) catch { e => fail why(e) }
+        if holder is .Some(me) { give(links, me.id) catch { e => fail why(e) } }
         let home = home_of(req)
         let made = "\"edit_link\":\"$home/b/${links.edit}\",\"view_link\":\"$home/b/${links.view}\""
         if first is .Some(done) {
@@ -200,6 +256,7 @@ priv fn call(req: bl.Req, who: str, secret: str, params: std.json.DocNode) -> st
             for m in done.messages {
                 let _ = Boards.change(pass, m) catch { e => {
                     Boards.remove(pass) catch { _ => () }
+                    Accounts.disown(pass.board) catch { _ => () }
                     fail why(e)
                 } }
             }

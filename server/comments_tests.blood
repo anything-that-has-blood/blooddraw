@@ -16,7 +16,7 @@ priv fn talk_for(secret: str, key: str) -> str needs { bl.Web } {
 test "people comment, answer, resolve and delete their own" {
     provide { Bench } {
         let links = Links { edit: "", view: "" }
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             links = begin_board()?
             let own = links.edit.clone()
             let empty = talk_for(links.view, ADA)
@@ -36,7 +36,7 @@ test "people comment, answer, resolve and delete their own" {
             assert by.len() == 24 && by != writer_of(ADA, "y") && remark(own, "${by}00000000", "delete", ",\"thread\":1,\"comment\":1").status == 403
         }
         // Also after a restart.
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let own = links.edit.clone()
             assert talk_for(own, ADA).contains("\"text\":\"Yes\"")
             // The answer stays, and nothing of what was deleted.
@@ -53,7 +53,7 @@ test "people comment, answer, resolve and delete their own" {
 
 test "whoever may only look reads comments and changes none" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let a = begin_board()?
             assert remark(a.edit, ADA, "add", ",\"text\":\"Hello\"").status == 200
             for act in ["add", "reply", "resolve", "reopen", "delete"] { assert remark(a.view, ADA, act, ",\"text\":\"x\",\"thread\":1,\"comment\":1").status == 403 }
@@ -69,7 +69,7 @@ test "whoever may only look reads comments and changes none" {
 
 test "a comment stays where its shape was, whoever takes the shape away" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let a = begin_board()?
             assert ask("POST", "/api/board/changes", a.edit, put_text("${box_text(7, 10)},${box_text(8, 100)}")).status == 200
             let board = ask("GET", "/api/board", a.view, "").body
@@ -95,7 +95,7 @@ test "a comment stays where its shape was, whoever takes the shape away" {
 
 test "odd remarks are refused, and spoil nothing" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let a = begin_board()?
             assert remark(a.edit, ADA, "add", ",\"text\":\"First\"").status == 200
             for text in odd_texts() { assert ask("POST", "/api/board/comments", a.edit, text).status == 400 }
@@ -122,7 +122,7 @@ test "odd remarks are refused, and spoil nothing" {
 
 test "a file of comments that cannot be read is not written over, and the board goes on" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             let a = begin_board()?
             assert ask("POST", "/api/board/changes", a.edit, put_text(box_text(7, 10))).status == 200
             let path = "data/boards/${std.sys.Fs.list("data/boards")?[0].name}/comments"
@@ -164,7 +164,7 @@ test "the comments of one board take only so much of the disk" {
 
 test "who writes too many comments is told so" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Disk("data"), Accounts.Off, Agents.Memory, App(SITE) } {
             let a = begin_board()?
             for _ in 0..120 { assert remark(a.edit, ADA, "add", ",\"text\":\"x\"").status == 200 }
             let r = remark(a.edit, ADA, "add", ",\"text\":\"x\"")
@@ -175,7 +175,7 @@ test "who writes too many comments is told so" {
 
 test "agents are not told of comments" {
     provide { Bench } {
-        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, App(SITE) } {
+        provide { Easel.One(FONTS), Boards.Disk("data", DAYS_KEPT), Gate.Open, Accounts.Off, Agents.Memory, App(SITE) } {
             assert !bl.Web.respond(bl.Req.get("/agents.md")).body.contains("omment")
             assert !rpc_ask("/mcp", "tools/list", "{}").body.contains("omment")
         }

@@ -24,6 +24,8 @@ pub layer Saving(board: str, path: str): server.Boards needs { server.Boards, se
     fn comments(pass: server.Pass, key: str) -> str fails { bl.Fail } { server.Boards.comments(pass, key)? }
     fn comment(pass: server.Pass, want: server.Remark) -> server.Answer fails { bl.Fail } { server.Boards.comment(pass, want)? }
     fn remove(pass: server.Pass) fails { bl.Fail } { server.Boards.remove(pass)? }
+    fn of(board: str) -> server.Pass fails { bl.Fail } { server.Boards.of(board)? }
+    fn name_of(board: str) -> str fails { bl.Fail } { server.Boards.name_of(board)? }
 }
 
 priv fn save(pass: server.Pass, path: str) needs { server.Boards, server.Easel, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
@@ -124,7 +126,7 @@ pub fn open(args: Args, site: str, mut w: blooddraw.World) needs { std.sys.Host,
     std.sys.Fs.make_dir_all("$own/open") catch { _ => fail oops("The folder $own cannot be used.") }
     let folder = "$own/boards"
     try {
-        provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), server.Welcome, bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open } {
+        provide { bl.Log.Off, http.SseHub.Memory(http.SseHubConfig { max_topics_per_conn: 3 }), server.Welcome, bl.server.Sender, server.Easel.One("$site/fonts"), server.Boards.Disk(folder, 0), server.Gate.Open, server.Accounts.Off, server.Agents.Memory } {
             if target == "" {
                 std.sys.Stdio.eprintln("Blooddraw is at $home\nStop it with Ctrl+C.")
                 provide { server.App(site) } { serve_and_show(port, home, quiet)? }

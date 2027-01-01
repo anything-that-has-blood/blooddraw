@@ -1,0 +1,20 @@
+namespace server
+
+priv fn agent(key: str, last: u64) -> AgentKept { AgentKept { key: key.clone(), name: key.clone(), last } }
+
+test "an account has places for a few agents, and each is free 15 minutes after its last use" {
+    let list: Vec<AgentKept> = []
+    for k in 0..MOST_AGENTS {
+        let (next, room) = with_one(list, agent("$k", 0))
+        assert room
+        list = next
+    }
+    let (full, no) = with_one(list, agent("other", 1))
+    assert !no && full.len() == MOST_AGENTS
+    // One that is there goes on, and keeps its place longer.
+    let (kept, yes) = with_one(list, agent("0", 5))
+    assert yes && kept.len() == MOST_AGENTS
+    assert here_at(kept, AGENT_NS - 1).len() == MOST_AGENTS
+    let left = here_at(kept, AGENT_NS)
+    assert left.len() == 1 && left[0].key == "0" && with_one(left, agent("other", AGENT_NS)).1
+}

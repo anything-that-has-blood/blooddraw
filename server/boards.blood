@@ -1,6 +1,6 @@
 /// Boards that people share: who may open them, what is on them, and how they are kept on disk.
 ///
-/// A board has no owner and no accounts. Whoever has its edit link can change it, and whoever has its view link can only look.
+/// Nothing here knows of accounts, see `accounts.blood`. An edit link allows changes, and a view link only to look.
 /// Each link ends in a secret. The disk holds only hashes of them, so its files open no board:
 ///
 ///   keys/<hash of a secret>     the board that it opens
@@ -66,6 +66,10 @@ pub service Boards {
     /// Writes, resolves or deletes a comment, and tells everyone who has the board open.
     fn comment(pass: Pass, want: Remark) -> Answer from {} fails { bl.Fail }
     fn remove(pass: Pass) fails { bl.Fail }
+    /// What the edit link of this board allows, for its owner, who may no longer have the link. `NotFound` when the board is gone.
+    fn of(board: str) -> Pass from {} fails { bl.Fail }
+    /// What a board is called. Asking does not count as using it.
+    fn name_of(board: str) -> str from {} fails { bl.Fail }
 }
 
 priv struct Kept {
@@ -159,6 +163,11 @@ pub layer Boards.Disk(move dir: str, days: i64): Boards needs { Machine } fails 
         let r: Result<(), bl.Fail> = shelf.with({ mut s => try s.remove(dir, pass) })
         r?
     }
+    fn of(board: str) -> Pass fails { bl.Fail } { pass_of(dir, board)? }
+    fn name_of(board: str) -> str fails { bl.Fail } {
+        let r: Result<str, bl.Fail> = shelf.with({ mut s => if s.boards.get_view(board) is .Some(b) { .Ok(b.name.clone()) } else { try name_in(dir, board) } })
+        r?
+    }
     fn comments(pass: Pass, key: str) -> str fails { bl.Fail } {
         let r: Result<str, bl.Fail> = shelf.with({ mut s => try s.comments(dir, pass, key) })
         r?
@@ -215,6 +224,25 @@ priv fn enter(dir: str, secret: str) -> Pass needs { std.sys.Fs } fails { bl.Fai
     let parts = text.split(" ")
     if parts.len() != 3 { fail .NotFound }
     Pass { board: parts[0].clone(), edit: parts[1] == "edit", topic: parts[2].clone() }
+}
+
+priv fn pass_of(dir: str, id: str) -> Pass needs { std.sys.Fs } fails { bl.Fail } {
+    let names = (std.sys.Fs.read_text("$dir/boards/$id/keys") ?? fail .NotFound).split(" ")
+    let parts = (std.sys.Fs.read_text("$dir/keys/${names[0]}") ?? fail .NotFound).split(" ")
+    if parts.len() != 3 || parts[0] != id || parts[1] != "edit" { fail .NotFound }
+    Pass { board: id.clone(), edit: true, topic: parts[2].clone() }
+}
+
+/// The name in the log: in its first line, or in that of the last renaming. Other lines are long, and are not read.
+priv fn name_in(dir: str, id: str) -> str needs { std.sys.Fs } fails { bl.Fail } {
+    let text = std.sys.Fs.read_text("$dir/boards/$id/log") ?? fail .NotFound
+    let name = ""
+    for line in text.split("\n") {
+        let short = if line.starts_with("{\"all\":true,") { "${line.split(",\"paper\":")[0]}}" } else if line.len() < 1000 { line.clone() } else { continue }
+        let doc = std.json.Doc.parse(short) ?? continue
+        if doc.root().get("name") is .Some(n) { name = n.as_str() ?? name }
+    }
+    name
 }
 
 /// Makes two links for a board. What they opened before is not touched.
