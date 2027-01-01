@@ -21,8 +21,9 @@ const TOKEN_DAYS: i64 = 3650
 const TABLES: str = "CREATE TABLE boards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), since_s BIGINT NOT NULL); CREATE INDEX boards_user ON boards (user_id)"
 
 const KEYS: str = "CREATE TABLE device_keys (id TEXT PRIMARY KEY REFERENCES bl_auth_users (id), key TEXT NOT NULL)"
+const WAITLIST: str = "CREATE TABLE waitlist (id TEXT PRIMARY KEY, since_s BIGINT NOT NULL)"
 
-pub fn tables() -> bl.db.Migrations { bl.db.Migrations { owner: "blooddraw", list: [bl.db.Migration { version: 1, name: "boards", up: .Both(TABLES.clone()) }, bl.db.Migration { version: 2, name: "device keys", up: .Both(KEYS.clone()) }] } }
+pub fn tables() -> bl.db.Migrations { bl.db.Migrations { owner: "blooddraw", list: [bl.db.Migration { version: 1, name: "boards", up: .Both(TABLES.clone()) }, bl.db.Migration { version: 2, name: "device keys", up: .Both(KEYS.clone()) }, bl.db.Migration { version: 3, name: "waitlist", up: .Both(WAITLIST.clone()) }] } }
 
 @derive(bl.orm.Model)
 @bl.orm.Model(table: "boards")
@@ -38,6 +39,43 @@ priv struct Owned {
 priv struct DeviceKey {
     @bl.orm.Model(key: true) id: str
     key: str
+}
+
+/// Somebody who wants an account while the door is closed. The id is the email address.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "waitlist")
+priv struct Waiting {
+    @bl.orm.Model(key: true) id: str
+    since_s: i64
+}
+
+/// More than these do not fit on the waitlist.
+const MOST_WAITING: i64 = 10_000
+
+/// An email address in the form that is kept, or nothing. Only mail can tell whether it is right, so this is about what
+/// could do harm: no blanks, commas, quotes or brackets, and not too long.
+pub fn tidy_email(text: str) -> Option<str> {
+    let out = std.text.lower(text.trim())
+    let parts = out.split("@")
+    if out.len() > 254 || parts.len() != 2 || parts[0] == "" || parts[0].len() > 64 { return .None }
+    for b in std.bytes.of_str(out) {
+        if b <= 32 || b >= 127 || "\"(),:;<>[]\\`=".contains(std.text.from_utf8([b]) ?? " ") { return .None }
+    }
+    let host = parts[1].split(".")
+    if host.len() < 2 { return .None }
+    for part in host { if part == "" { return .None } }
+    .Some(out)
+}
+
+/// The waitlist as lines with a day and an email address, the first one first.
+pub fn waitlist() -> str needs { sql.Db } fails { sql.Error } {
+    let c = Waiting.c()
+    let out = ""
+    for w in bl.orm.from<Waiting>().order(c.since_s.asc()).order(c.id.asc()).all()? {
+        let day: str = std.time.format_rfc3339(std.time.Timestamp { ns: w.since_s * 1_000_000_000 })[0..10].clone()
+        out = "$out$day,${w.id}\n"
+    }
+    out
 }
 
 /// Someone who is logged in, or whose agent this is.
@@ -76,6 +114,8 @@ pub service Accounts {
     fn on() -> bool
     /// Whether everybody may have one.
     fn open() -> bool
+    /// Puts an address on the waitlist. It stays there once, however often it comes. False when the list is full.
+    fn wait(email: str) -> bool fails { bl.Fail }
     /// Who is logged in in the browser that sent this.
     fn caller(req: bl.Req) -> Caller from {} fails { bl.Fail }
     /// The answer to a request for `/auth/...`.
@@ -100,6 +140,7 @@ pub service Accounts {
 pub layer Accounts.Off: Accounts {
     fn on() -> bool { false }
     fn open() -> bool { false }
+    fn wait(_email: str) -> bool fails { bl.Fail } { fail .NotFound }
     fn caller(req: bl.Req) -> Caller fails { bl.Fail } { Caller { req: req.clone() } }
     fn answer(_req: bl.Req) -> bl.Resp { bl.Fail.NotFound.to_resp() }
     fn holder(_token: str) -> Member fails { bl.Fail } { fail .Unauthorized }
@@ -124,6 +165,17 @@ pub bundle Desk = { bl.auth.Providers, bl.Log, std.sys.Clock, std.sys.Random }
 pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, door: Door): Accounts needs { Desk } {
     fn on() -> bool { true }
     fn open() -> bool { door.open }
+
+    fn wait(email: str) -> bool fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let there = bl.orm.from<Waiting>().filter(Waiting.c().id.is(email)).first() catch { e => fail broken(e) }
+            if there.is_some() { return true }
+            let many = bl.orm.from<Waiting>().count() catch { e => fail broken(e) }
+            if many >= MOST_WAITING { return false }
+            let _ = bl.orm.insert(Waiting { id: email.clone(), since_s: std.sys.Clock.wall().ns / 1_000_000_000 }) catch { e => fail broken(e) }
+            true
+        }
+    }
 
     fn caller(req: bl.Req) -> Caller fails { bl.Fail } {
         // Most requests come from nobody, and do not need the database.
@@ -294,8 +346,9 @@ pub fn Logins.end(move l: Logins) {
 /// A login that did not work leads back to the page, which says so. Cookies stay as they are.
 priv fn told(req: bl.Req, resp: bl.Resp) -> bl.Resp {
     if resp.status < 400 { return resp.clone() }
-    let why = if req.query("code").is_none() { "cancelled" } else if resp.status == 403 { "closed" } else if resp.status == 400 { "expired" } else { "failed" }
-    let back = bl.Resp.empty(303).with_header("location", "/?login=$why").with_header("cache-control", "no-store")
+    let why = if req.query("code").is_none() { "cancelled" } else if resp.status == 400 { "expired" } else { "failed" }
+    // Whoever has no invitation can wait for one.
+    let back = bl.Resp.empty(303).with_header("location", if resp.status == 403 { "/waitlist?from=google" } else { "/?login=$why" }).with_header("cache-control", "no-store")
     for h in resp.headers { if h.0 == "set-cookie" { back = back.with_added_header("set-cookie", h.1) } }
     back
 }

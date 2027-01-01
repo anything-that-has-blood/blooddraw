@@ -41,6 +41,9 @@ priv struct NewBoard {
 priv struct NewName { name: str }
 
 @derive(std.Json)
+priv struct Hopeful { email: str }
+
+@derive(std.Json)
 priv struct LinksText { edit: str, view: str }
 
 @derive(std.Json)
@@ -179,6 +182,17 @@ priv fn answer_me(req: bl.Req, caller: Caller) -> bl.Resp needs { House } fails 
 
 priv fn answer_api(req: bl.Req, who: str, caller: Caller) -> bl.Resp needs { House } fails { bl.Fail } {
     if req.path == "/api/me" || req.path.starts_with("/api/me/") { return answer_me(req, caller)? }
+    if req.path == "/api/waitlist" {
+        if !Accounts.on() || Accounts.open() { fail .NotFound }
+        if req.method != "POST" { fail .MethodNotAllowed("POST") }
+        need_json(req)?
+        if req.body.len() > 1000 { fail .PayloadTooLarge }
+        let email = tidy_email(req.json<Hopeful>()?.email) ?? return sorry(422, "email", "This is not an email address. Enter one such as name@example.com.")
+        if !Gate.may_wait(who) { return refusal(429, Wait { text: "Many addresses came from your internet connection in a short time. Try again in a few minutes.", seconds: 300 }) }
+        // The answer is the same for an address that is there already, so nobody can find out who waits.
+        if !Accounts.wait(email)? { return sorry(503, "full", "The waitlist is full at the moment. Try again in a few days.") }
+        return bl.Resp.empty(204)
+    }
     if req.path == "/api/boards" {
         if req.method != "POST" { fail .MethodNotAllowed("POST") }
         need_json(req)?

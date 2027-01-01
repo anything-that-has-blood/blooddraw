@@ -13,6 +13,7 @@ const GOOGLE: str = "/auth/pretend"
 pub layer Rehearsed: server.Accounts needs { server.Accounts } {
     fn on() -> bool { server.Accounts.on() }
     fn open() -> bool { server.Accounts.open() }
+    fn wait(email: str) -> bool fails { bl.Fail } { server.Accounts.wait(email)? }
     fn caller(req: bl.Req) -> server.Caller fails { bl.Fail } { server.Accounts.caller(req)? }
     fn answer(req: bl.Req) -> bl.Resp {
         if req.path == GOOGLE { return choose(req) }

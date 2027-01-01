@@ -56,9 +56,10 @@ priv fn answer(req: bl.Req, who: str, site: str) -> bl.Resp needs { std.sys.Fs, 
     if req.path == "/mcp" || req.path.starts_with("/mcp/") { return mcp(req, who)? }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     if req.path.starts_with("/b/") && req.path[3..].contains("/") { return download(req)? }
+    if req.path == "/waitlist" && (!Accounts.on() || Accounts.open()) { return bl.Resp.empty(303).with_header("location", "/") }
     // The link of a board opens the page, which then asks for the board.
     let board = req.path.starts_with("/b/")
-    let resp = serve(site, if board || req.path == "/" { "index.html" } else { req.path[1..] }, req)?
+    let resp = serve(site, if board || req.path == "/" { "index.html" } else if req.path == "/waitlist" { "waitlist.html" } else { req.path[1..] }, req)?
     if board { resp = resp.with_header("x-robots-tag", "noindex") }
     resp
         // The browser asks each time, and gets a 304 for what it has.
@@ -89,6 +90,7 @@ priv fn build_of(site: str) -> str needs { std.sys.Fs } {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
+        if (args.get_cloned(0) ?? "") == "waitlist" { return print_waitlist(args.get_cloned(1) ?? "data") }
         let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
         let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
         let folder = args.get_cloned(2) ?? "data"
@@ -104,6 +106,22 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln("server: cannot use that address and port, or that folder")
                 1
             }
+        }
+    }
+}
+
+/// For whoever runs the server: `server waitlist [FOLDER]`. Nothing on the web gives this out.
+priv fn print_waitlist(folder: str) -> u8 needs { std.sys.Host } {
+    let path = "$folder/accounts.db"
+    if !(std.sys.Fs.exists(path) ?? false) { std.sys.Stdio.eprintln("server: there are no accounts in $folder"); return 1 }
+    try {
+        let text = provide { sql.sqlite.Open(path, sql.sqlite.OpenOptions { readers: 1 }) } { waitlist()? }
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("server: cannot read the waitlist in $folder")
+            1
         }
     }
 }

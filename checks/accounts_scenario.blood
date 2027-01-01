@@ -36,10 +36,21 @@ priv fn by_invitation(mut p: Page) needs { Room } fails { Broken } {
     p.opens("share-dialog")?
     p.until("it says beforehand that accounts are by invitation", "document.querySelector('#share-google .invited').checkVisibility()")?
     p.on_phone("t46_phone_invited", "#share-dialog")?
-    p.through_google("#share-google", "Ben")?
+    p.press("#share-google .google")?
+    p.until("Google asks who it is", "!!document.getElementById('Ben')")?
+    p.run("document.getElementById('Ben').click()")?
+    p.until("Ben comes to the waitlist, and reads why", "location.pathname==='/waitlist'&&document.readyState==='complete'&&!document.getElementById('refused').hidden")?
+    p.on_phone("t47_phone_waitlist", "main")?
+    p.run("document.getElementById('email').value='ben';document.getElementById('join').click()")?
+    p.until("a wrong address is told", "document.getElementById('wrong').textContent.includes('name@example.com')&&!document.getElementById('join').disabled")?
+    let calm = p.get<bool>("(b=>{document.getElementById('email').value='ben@example.com';const a=b.offsetWidth+'x'+b.offsetHeight;b.click();return b.disabled&&b.classList.contains('busy')&&a===b.offsetWidth+'x'+b.offsetHeight})(document.getElementById('join'))")?
+    p.ok("the button shows that it works, in the same size", calm)
+    p.until("Ben is on the waitlist", "!document.getElementById('done').hidden&&document.getElementById('joined').textContent.includes('ben@example.com')")?
+    p.on_phone("t48_phone_waiting", "main")?
+    p.run("document.getElementById('home').click()")?
+    p.until("and goes on drawing", "location.pathname==='/'&&$READY&&!document.getElementById('share-dialog').open")?
+    p.press("[data-page=share]")?
     p.opens("share-dialog")?
-    p.until("Ben reads why he has no account", "document.querySelector('#share-google .wrong').textContent.includes('not open for new accounts yet')&&!document.querySelector('#share-google .invited').checkVisibility()&&!document.body.matches('.logged-in')")?
-    p.on_phone("t47_phone_closed", "#share-dialog")?
     p.through_google("#share-google", "Ada")?
     p.until("Ada comes in", "document.body.matches('.logged-in')")?
 }
