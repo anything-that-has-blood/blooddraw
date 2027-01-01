@@ -117,6 +117,7 @@ priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.
             provide { Accounts.Off } { listen(address, port, folder)? }
             return
         }
+        let door = Door.of(std.sys.Env.var("ACCOUNTS_FOR"))
         let config = login_with(std.sys.Env.var("URL") ?? "http://localhost:$port", id, secret)?
         provide { tls.Unaudited, crypto.Unaudited, bl.auth.Providers.Live(2) } {
             std.sys.Fs.make_dir_all(folder)?
@@ -124,7 +125,7 @@ priv fn run(address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.
                 open_tables()?
                 bl.server.graceful() {
                     bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
-                        listen_with(shared, config, address, port, folder)?
+                        listen_with(shared, config, door, address, port, folder)?
                     }
                 }
             }
@@ -136,12 +137,12 @@ pub fn login_with(url: str, id: str, secret: str) -> bl.auth.Config fails { std.
     bl.auth.config(url, [bl.auth.google(id, std.Redacted.new(secret.clone()))])?
 }
 
-priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, Desk } fails { std.sys.IoError, http.RouteConflict } {
-    with_logins(shared, config) { logins => listen_to(shared, config, logins, address, port, folder)? }
+priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, door: Door, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, Desk } fails { std.sys.IoError, http.RouteConflict } {
+    with_logins(shared, config, door) { logins => listen_to(shared, config, logins, door, address, port, folder)? }
 }
 
-priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, Desk } fails { std.sys.IoError, http.RouteConflict } {
-    provide { Accounts.Live(shared, config, logins) } { listen(address, port, folder)? }
+priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, door: Door, address: [u8; 4], port: u16, folder: str) needs { std.sys.Host, Desk } fails { std.sys.IoError, http.RouteConflict } {
+    provide { Accounts.Live(shared, config, logins, door.clone()) } { listen(address, port, folder)? }
 }
 
 /// Serves the site and the boards, until the process is told to stop.

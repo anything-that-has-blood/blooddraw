@@ -111,6 +111,8 @@ priv fn may_rule(pass: Pass, caller: Caller) -> bool needs { Accounts } fails { 
 @derive(std.Json)
 priv struct Me {
     accounts: bool
+    /// Whether everybody may have one.
+    open: bool = true
     name: str = ""
     email: str = ""
     csrf: str = ""
@@ -136,7 +138,7 @@ priv struct KeyText { key: str }
 
 /// What somebody does with their account.
 priv fn answer_me(req: bl.Req, caller: Caller) -> bl.Resp needs { House } fails { bl.Fail } {
-    let me = caller.member ?? return if req.path == "/api/me" && req.method == "GET" { bl.Resp.json(200, Me { accounts: Accounts.on() }) } else { log_in_first("see your account") }
+    let me = caller.member ?? return if req.path == "/api/me" && req.method == "GET" { bl.Resp.json(200, Me { accounts: Accounts.on(), open: Accounts.open() }) } else { log_in_first("see your account") }
     // A token is for drawing, and not for the account itself.
     let session = caller.req.session ?? fail .Forbidden
     bl.require_csrf(caller.req)?

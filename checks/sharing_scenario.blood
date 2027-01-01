@@ -20,7 +20,7 @@ pub fn start_server(port: u64, data: str) -> std.sys.IoChild needs { Room } fail
 /// The server with accounts, and a pretend Google to log in with.
 pub fn start_rehearsal(port: u64, data: str) -> std.sys.IoChild needs { Room } fails { Broken } { start_program("checks/out/rehearsal", ["$port", data.clone()])? }
 
-priv fn start_program(program: str, args: Vec<str>) -> std.sys.IoChild needs { Room } fails { Broken } {
+pub fn start_program(program: str, args: Vec<str>) -> std.sys.IoChild needs { Room } fails { Broken } {
     try {
         std.sys.spawn_io(
             std.sys.Command { program: program.clone(), args: args.clone(), cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 0 },

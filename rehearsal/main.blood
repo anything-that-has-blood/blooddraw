@@ -1,6 +1,6 @@
 /// Runs the server as `server.main` does, but with a Google that lets everybody in as whom they choose:
 ///
-///   rehearsal [PORT] [FOLDER]
+///   rehearsal [PORT] [FOLDER] [EMAILS]
 ///
 /// It only listens on this computer, and needs no Google client. URL is the address that visitors see, when something on
 /// this computer passes requests on to it.
@@ -12,6 +12,7 @@ const GOOGLE: str = "/auth/pretend"
 /// Sends people to the pretend Google instead of the real one. All else is as it is.
 pub layer Rehearsed: server.Accounts needs { server.Accounts } {
     fn on() -> bool { server.Accounts.on() }
+    fn open() -> bool { server.Accounts.open() }
     fn caller(req: bl.Req) -> server.Caller fails { bl.Fail } { server.Accounts.caller(req)? }
     fn answer(req: bl.Req) -> bl.Resp {
         if req.path == GOOGLE { return choose(req) }
@@ -58,18 +59,20 @@ pub fn main() needs { std.sys.Host } fails { std.sys.IoError, http.RouteConflict
     let args = std.os.args()
     let port = (std.num.parse_u64(args.get_cloned(0) ?? "8080") ?? 8080).to_u16()
     let folder = args.get_cloned(1) ?? "data"
+    // Only these may have an account, as with ACCOUNTS_FOR.
+    let door = server.Door.of(args.get_cloned(2))
     let config = server.login_with(std.sys.Env.var("URL") ?? "http://localhost:$port", "pretend", "pretend")?
     std.sys.Fs.make_dir_all(folder)?
     provide { bl.Log.Stderr, std.tasks.PoolTasks, Pretend, sql.sqlite.Open("$folder/accounts.db", sql.sqlite.OpenOptions { readers: 1 }) } {
         server.open_tables()?
-        bl.server.graceful() { bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared => listen_with(shared, config, port, folder)? } }
+        bl.server.graceful() { bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared => listen_with(shared, config, door, port, folder)? } }
     }
 }
 
-priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
-    server.with_logins(shared, config) { logins => listen_to(shared, config, logins, port, folder)? }
+priv fn listen_with(shared: bl.db.Shared, config: bl.auth.Config, door: server.Door, port: u16, folder: str) needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
+    server.with_logins(shared, config, door) { logins => listen_to(shared, config, logins, door, port, folder)? }
 }
 
-priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, port: u16, folder: str) needs { std.sys.Host, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
-    provide { server.Accounts.Live(shared, config, logins), Rehearsed } { server.listen([127, 0, 0, 1], port, folder)? }
+priv fn listen_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, door: server.Door, port: u16, folder: str) needs { std.sys.Host, server.Desk } fails { std.sys.IoError, http.RouteConflict } {
+    provide { server.Accounts.Live(shared, config, logins, door.clone()), Rehearsed } { server.listen([127, 0, 0, 1], port, folder)? }
 }

@@ -8,7 +8,8 @@ const $ = (id) => document.getElementById(id);
 const BACK = "blooddraw:back";
 /// Says after the page loaded again that somebody logged out, and boards were put away.
 const OUT = "blooddraw:out";
-const WRONG = { cancelled: "Login was cancelled. Try again.", expired: "The login took too long. Try again.", failed: "Google did not answer as expected. Try again." };
+const CLOSED = "Blooddraw is not open for new accounts yet. You can draw here and open shared links without one.";
+const WRONG = { closed: CLOSED, cancelled: "Login was cancelled. Try again.", expired: "The login took too long. Try again.", failed: "Google did not answer as expected. Try again." };
 
 /// Call this first: it puts the address back to where somebody was before they logged in.
 export function comeBack() {
@@ -84,6 +85,7 @@ export function buildAccount(app, { refusal, back }) {
   function show() {
     document.body.classList.toggle("accounts", me.accounts);
     document.body.classList.toggle("logged-in", isIn());
+    document.body.classList.toggle("by-invitation", me.accounts && me.open === false);
     news();
   }
 
@@ -99,7 +101,8 @@ export function buildAccount(app, { refusal, back }) {
       // Whoever comes back with the browser's own button finds it working again.
       await new Promise((done) => addEventListener("pageshow", done, { once: true }));
     }, (text) => { wrong.textContent = text; });
-    place.append(button, wrong);
+    // Said before somebody goes to Google for nothing.
+    place.append(button, wrong, ...(dialog ? [el("p", { class: "invited" }, "Accounts are by invitation for now. You can draw here and open shared links without one.")] : []));
     return wrong;
   }
   const wrongs = { share: googleButton($("share-google"), "share"), agent: googleButton($("agent-google"), "agent"), usage: googleButton($("login-google"), "usage"), "": googleButton($("login-bar"), "") };
@@ -201,7 +204,8 @@ export function buildAccount(app, { refusal, back }) {
     resume() {
       const { dialog, wrong } = back;
       try { if (sessionStorage.getItem(OUT)) { sessionStorage.removeItem(OUT); ui.note("You are logged out. Your shared drawings are back on this device when you log in again.", 10000); } } catch { /* Storage is switched off. */ }
-      if (wrong && dialog === undefined) return ui.note(wrong, 8000);
+      // The bar on a board has no room for more than a few words.
+      if (wrong && (dialog === undefined || (dialog === "" && wrong === CLOSED))) return ui.note(wrong, 8000);
       if (wrong) wrongs[dialog ?? ""].textContent = wrong;
       ({ share: app.live.openDialog, agent: app.live.openAgent, usage: openUsage })[dialog]?.();
     },

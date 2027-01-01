@@ -46,9 +46,36 @@ pub struct Member { pub id: str, pub name: str, pub email: str }
 /// Who sent a request, and the cookies that go back with the answer.
 pub struct Caller { pub member: Option<Member> = .None, pub req: bl.Req = bl.Req {}, pub cookies: Vec<str> = [] }
 
+/// Who may have an account: everybody, or only those with one of these addresses. That also holds for accounts that are
+/// there already. They are kept, and are let in again when the door opens.
+pub struct Door { pub open: bool = true, pub emails: Vec<str> = [] }
+
+/// Reads a list with commas. Without one the door is open, and with an empty one nobody comes in.
+pub fn Door.of(list: Option<str>) -> Door {
+    let text = list ?? return Door {}
+    let emails: Vec<str> = []
+    for part in text.split(",") { let one = std.text.lower(part.trim()); if one != "" { emails.push(one) } }
+    Door { open: false, emails }
+}
+
+priv fn Door.lets(d: Door, email: str) -> bool {
+    if d.open { return true }
+    let low = std.text.lower(email)
+    for one in d.emails { if one == low { return true } }
+    false
+}
+
+/// Opens new accounts only for those who may have one.
+priv layer AtTheDoor(door: Door): bl.auth.SignUp {
+    fn allow(person: bl.auth.Person) -> bool { door.lets(person.email) }
+    fn created(_user: bl.auth.User) {}
+}
+
 pub service Accounts {
     /// Whether there are accounts at all.
     fn on() -> bool
+    /// Whether everybody may have one.
+    fn open() -> bool
     /// Who is logged in in the browser that sent this.
     fn caller(req: bl.Req) -> Caller from {} fails { bl.Fail }
     /// The answer to a request for `/auth/...`.
@@ -72,6 +99,7 @@ pub service Accounts {
 /// No accounts: everything goes by links.
 pub layer Accounts.Off: Accounts {
     fn on() -> bool { false }
+    fn open() -> bool { false }
     fn caller(req: bl.Req) -> Caller fails { bl.Fail } { Caller { req: req.clone() } }
     fn answer(_req: bl.Req) -> bl.Resp { bl.Fail.NotFound.to_resp() }
     fn holder(_token: str) -> Member fails { bl.Fail } { fail .Unauthorized }
@@ -93,18 +121,19 @@ priv fn broken(e: sql.Error) -> bl.Fail needs { bl.Log } {
 pub bundle Desk = { bl.auth.Providers, bl.Log, std.sys.Clock, std.sys.Random }
 
 /// Accounts in the database that `shared` leads to. Logins that wait for Google go to `logins`, so that nobody else waits.
-pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins): Accounts needs { Desk } {
+pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, door: Door): Accounts needs { Desk } {
     fn on() -> bool { true }
+    fn open() -> bool { door.open }
 
     fn caller(req: bl.Req) -> Caller fails { bl.Fail } {
         // Most requests come from nobody, and do not need the database.
         if !(req.header("cookie") ?? "").contains("bl_auth") { return Caller { req: req.clone() } }
-        provide { bl.db.FromShared(shared), bl.auth.SignUp.Anyone, bl.auth.Live(config) } {
+        provide { bl.db.FromShared(shared), AtTheDoor(door.clone()), bl.auth.Live(config) } {
             let session = bl.auth.Auth.session(req)?
             let known = bl.Req { session, ..req.clone() }
             let cookies: Vec<str> = []
             for h in bl.auth.Auth.renew(req, bl.Resp.empty(204)).headers { if h.0 == "set-cookie" { cookies.push(h.1.clone()) } }
-            let member: Option<Member> = if bl.auth.user(known) is .Some(u) { .Some(member_of(u)) } else { .None }
+            let member: Option<Member> = if bl.auth.user(known) is .Some(u) { if door.lets(u.email) { .Some(member_of(u)) } else { .None } } else { .None }
             Caller { member, req: known, cookies }
         }
     }
@@ -113,14 +142,16 @@ pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Lo
         if req.path == "/auth/google/callback" && req.method == "GET" { return logins.wait_for(req) }
         // The page of this app has a login of its own, and the other paths are not used.
         if !(req.path == "/auth/google" || req.path == "/auth/logout") { return bl.Fail.NotFound.to_resp() }
-        provide { bl.db.FromShared(shared), bl.auth.SignUp.Anyone, bl.auth.Live(config) } {
+        provide { bl.db.FromShared(shared), AtTheDoor(door.clone()), bl.auth.Live(config) } {
             bl.auth.routes(req) { _ => bl.Fail.NotFound.to_resp() }
         }
     }
 
     fn holder(token: str) -> Member fails { bl.Fail } {
         provide { bl.db.FromShared(shared) } {
-            member_of(bl.auth.require_scope(bl.Req.get("/").with_header("authorization", "Bearer $token"), SCOPE)?)
+            let m = member_of(bl.auth.require_scope(bl.Req.get("/").with_header("authorization", "Bearer $token"), SCOPE)?)
+            if !door.lets(m.email) { fail .Unauthorized }
+            m
         }
     }
 
@@ -229,12 +260,27 @@ priv fn Logins.wait_for(l: Logins, req: bl.Req) -> bl.Resp needs { std.sys.Clock
 }
 
 /// Asks Google for one login after the other, until the server stops.
-pub fn Logins.work(l: Logins, config: bl.auth.Config) needs { Desk, sql.Db } {
+pub fn Logins.work(l: Logins, config: bl.auth.Config, door: Door) needs { Desk, sql.Db } {
     loop {
         let job = l.jobs.recv() ?? return
-        let resp = provide { bl.auth.SignUp.Anyone, bl.auth.Live(config) } { bl.auth.routes(job.req) { _ => bl.Fail.NotFound.to_resp() } }
+        let resp = provide { AtTheDoor(door.clone()), bl.auth.Live(config) } {
+            let done = bl.auth.routes(job.req) { _ => bl.Fail.NotFound.to_resp() }
+            if done.status < 400 && !door.open && !is_let_in(door, done) { bl.Fail.Forbidden.to_resp() } else { done }
+        }
         l.all.with() { mut all => if all.remove(job.key) is .Some(one) { all.insert(job.key.clone(), Login { since: one.since, who: one.who.clone(), done: .Some(told(job.req, resp)) }) } }
     }
+}
+
+/// Whether the one who just logged in may stay. If not, the login ends here. This is for accounts from before.
+priv fn is_let_in(door: Door, done: bl.Resp) -> bool needs { bl.auth.Auth, sql.Db } {
+    let line = ""
+    for h in done.headers { if h.0 == "set-cookie" { line = "$line${if line == "" { "" } else { "; " }}${h.1.split(";")[0]}" } }
+    let req = bl.Req.get("/").with_header("cookie", line)
+    let session = bl.auth.Auth.session(req) ?? return false
+    let u = bl.auth.user(bl.Req { session, ..req.clone() }) ?? return false
+    if door.lets(u.email) { return true }
+    bl.auth.log_out_everywhere(u.id) ?? ()
+    false
 }
 
 pub fn Logins.stop(l: Logins) { l.jobs.close() }
@@ -248,7 +294,7 @@ pub fn Logins.end(move l: Logins) {
 /// A login that did not work leads back to the page, which says so. Cookies stay as they are.
 priv fn told(req: bl.Req, resp: bl.Resp) -> bl.Resp {
     if resp.status < 400 { return resp.clone() }
-    let why = if req.query("code").is_none() { "cancelled" } else if resp.status == 400 { "expired" } else { "failed" }
+    let why = if req.query("code").is_none() { "cancelled" } else if resp.status == 403 { "closed" } else if resp.status == 400 { "expired" } else { "failed" }
     let back = bl.Resp.empty(303).with_header("location", "/?login=$why").with_header("cache-control", "no-store")
     for h in resp.headers { if h.0 == "set-cookie" { back = back.with_added_header("set-cookie", h.1) } }
     back
@@ -346,11 +392,11 @@ pub fn open_tables() needs { sql.Db, std.sys.Clock } fails { sql.Error, bl.db.Mi
 
 /// Asks Google in a task of its own for as long as `body` runs. Put `bl.server.graceful` around it.
 @inline
-pub fn with_logins<R>(shared: bl.db.Shared, config: bl.auth.Config, body: Logins -> R from { body } fails E) -> R needs { Desk, std.tasks.Tasks } fails { E } {
+pub fn with_logins<R>(shared: bl.db.Shared, config: bl.auth.Config, door: Door, body: Logins -> R from { body } fails E) -> R needs { Desk, std.tasks.Tasks } fails { E } {
     let logins = Logins.new()
     defer logins.end()
     scope {
-        let asking = fork { ask_google(shared, config, logins) }
+        let asking = fork { ask_google(shared, config, logins, door) }
         defer {
             logins.stop()
             std.tasks.Task.join_ok(move asking)
@@ -359,4 +405,4 @@ pub fn with_logins<R>(shared: bl.db.Shared, config: bl.auth.Config, body: Logins
     }
 }
 
-priv fn ask_google(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins) needs { Desk } { provide { bl.db.FromShared(shared) } { logins.work(config) } }
+priv fn ask_google(shared: bl.db.Shared, config: bl.auth.Config, logins: Logins, door: Door) needs { Desk } { provide { bl.db.FromShared(shared) } { logins.work(config, door) } }

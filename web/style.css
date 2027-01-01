@@ -312,6 +312,7 @@ button.busy:disabled { opacity: 0.7; }
 @keyframes spin { to { transform: rotate(1turn); } }
 .wrong { color: var(--danger) !important; font-weight: 700; }
 .wrong:empty { display: none; }
+body:not(.by-invitation) .invited, .wrong:not(:empty) + .invited { display: none; }
 body:not(.accounts) .with-accounts { display: none !important; }
 
 button.google { width: 100%; min-height: 44px; font-weight: 700; }

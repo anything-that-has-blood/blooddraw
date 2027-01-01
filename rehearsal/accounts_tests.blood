@@ -75,24 +75,31 @@ priv fn play(which: str) needs { std.sys.Host, std.tasks.Tasks } fails { sql.Err
     let config = server.login_with("http://localhost:8080", "pretend", "pretend")?
     provide { bl.Log.Off, Pretend, sql.sqlite.Memory } {
         server.open_tables()?
-        bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared => play_with(shared, config, which)? }
+        bl.db.share(bl.db.ShareOptions { readers: 1 }) { shared =>
+            // Ben had an account before the door was closed.
+            let had = if which == "after" { play_with(shared, config, server.Door {}, "before", "")? } else { "" }
+            let _ = play_with(shared, config, if which == "after" { server.Door.of(.Some(" Ada@example.com, ")) } else { server.Door {} }, which, had)?
+        }
     }
 }
 
-priv fn play_with(shared: bl.db.Shared, config: bl.auth.Config, which: str) needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError } {
-    server.with_logins(shared, config) { logins => play_to(shared, config, logins, which)? }
+priv fn play_with(shared: bl.db.Shared, config: bl.auth.Config, door: server.Door, which: str, had: str) -> str needs { std.sys.Host, std.tasks.Tasks, server.Desk } fails { std.sys.IoError } {
+    server.with_logins(shared, config, door) { logins => play_to(shared, config, logins, door, which, had)? }
 }
 
-priv fn play_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, which: str) needs { std.sys.Host, server.Desk } fails { std.sys.IoError } {
-    provide { std.sys.MemFs, bl.Live.Off, server.Accounts.Live(shared, config, logins), Rehearsed, server.Easel.One("site/fonts"), server.Boards.Disk("data", 90), server.Gate.Open, server.Agents.Memory, server.App("site") } {
+priv fn play_to(shared: bl.db.Shared, config: bl.auth.Config, logins: server.Logins, door: server.Door, which: str, had: str) -> str needs { std.sys.Host, server.Desk } fails { std.sys.IoError } {
+    provide { std.sys.MemFs, bl.Live.Off, server.Accounts.Live(shared, config, logins, door.clone()), Rehearsed, server.Easel.One("site/fonts"), server.Boards.Disk("data", 90), server.Gate.Open, server.Agents.Memory, server.App("site") } {
         match which {
             "login" => login()
             "links" => links()
             "limit" => limit()
             "claim" => claim()
             "agents" => agents()
+            "before" => return before()
+            "after" => after(had)
             _ => account()
         }
+        ""
     }
 }
 
@@ -102,6 +109,36 @@ test "an account has a limit of shared drawings" { provide { std.sys.Host, std.t
 test "a board without an owner can be claimed once" { provide { std.sys.Host, std.tasks.PoolTasks } { play("claim")? } }
 test "agents need the token of an account, and have places" { provide { std.sys.Host, std.tasks.PoolTasks } { play("agents")? } }
 test "an account can be deleted with its drawings" { provide { std.sys.Host, std.tasks.PoolTasks } { play("account")? } }
+test "with a list, only those on it have an account" { provide { std.sys.Host, std.tasks.PoolTasks } { play("after")? } }
+
+/// Ben's cookies and his agents' token, from when the door was open.
+priv fn before() -> str needs { Trial } {
+    let ben = browser()
+    ben.log_in("Ben")
+    assert ben.text("GET", "/api/me", "", "", "email") == "ben@example.com"
+    let token = ben.text("POST", "/api/me/token", "", "{}", "token")
+    let line = ""
+    for name in ben.cookies.keys() { line = "$line$name=${ben.cookies.lookup(name) ?? ""}; " }
+    "$token\n$line"
+}
+
+priv fn after(had: str) needs { Trial } {
+    // Whoever was logged in is not any more, and their agents are refused.
+    let parts = had.split("\n")
+    assert parts[0].starts_with("bl_") && parts[1].contains("bl_auth")
+    let me = bl.Web.respond(bl.Req.get("/api/me").with_header("host", "localhost:8080").with_header("cookie", parts[1])).body
+    assert !me.contains("ben@example.com") && me.contains("\"open\":false")
+    assert use_tool(parts[0], "", "create_board", "{}").contains("not valid any more")
+    let guest = browser()
+    assert guest.send("GET", "/api/me", "", "").body.contains("\"open\":false")
+    // Ben has an account already, and is not let in any more.
+    let no = guest.come_back("Ben")
+    assert no.status == 303 && (no.header("location") ?? "") == "/?login=closed"
+    assert guest.text("GET", "/api/me", "", "", "email") == "" && guest.send("POST", "/api/boards", "", "{\"name\":\"Plan\"}").status == 401
+    let ada = browser()
+    ada.log_in("Ada")
+    assert ada.text("GET", "/api/me", "", "", "email") == "ada@example.com" && ada.share() != ""
+}
 
 priv fn login() needs { Trial } {
     let ada = browser()
