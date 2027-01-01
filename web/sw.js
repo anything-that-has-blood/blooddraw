@@ -1,6 +1,6 @@
 // Keeps the page on the device, so that it opens without a connection. Each build has its own store.
 const STORE = "blooddraw-BUILD_ID";
-const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "live.js", "account.js", "comments.js", "blooddraw.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
+const FILES = ["./", "style.css", "page.js", "bridge.js", "paint.js", "store.js", "ui.js", "files.js", "live.js", "account.js", "login.js", "comments.js", "blooddraw.wasm", "icons.svg", "icon.svg", "manifest.webmanifest",
   "fonts/code-cyrillic.woff2", "fonts/code-latin-ext.woff2", "fonts/code-latin.woff2", "fonts/plain-bold.woff2", "fonts/plain-cyrillic.woff2", "fonts/plain-latin-ext.woff2", "fonts/plain-latin.woff2", "fonts/script-cyrillic.woff2", "fonts/script-latin-ext.woff2", "fonts/script-latin.woff2"];
 
 addEventListener("install", (e) => {

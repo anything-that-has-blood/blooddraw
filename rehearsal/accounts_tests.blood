@@ -32,7 +32,7 @@ priv fn Browser.come_back(mut b: Browser, link: str) -> bl.Resp needs { Trial } 
     let address = parts[1].split("\"")[0].replace("&amp;", "&")
     let resp = b.send("GET", address, "", "")
     for _ in 0..100 {
-        if resp.header("refresh").is_none() { break }
+        if resp.status != 200 { break }
         std.sys.Clock.sleep(std.time.nanos(50_000_000))
         resp = b.send("GET", address, "", "")
     }
@@ -116,7 +116,10 @@ priv fn login() needs { Trial } {
     let to = ben.send("GET", "/auth/google", "", "").header("location") ?? ""
     let address = ben.send("GET", to, "", "").body.split("id=\"Ben\" href=\"")[1].split("\"")[0].replace("&amp;", "&")
     let eve = browser()
-    for _ in 0..40 { if eve.send("GET", address, "", "").header("refresh").is_none() { break }; std.sys.Clock.sleep(std.time.nanos(50_000_000)) }
+    // Google takes a moment. Meanwhile there is a page that asks again by itself.
+    let wait = eve.send("GET", address, "", "")
+    assert wait.status == 200 && wait.body.contains("Logging in") && wait.body.contains("<script src=\"/login.js\">")
+    for _ in 0..40 { if eve.send("GET", address, "", "").status != 200 { break }; std.sys.Clock.sleep(std.time.nanos(50_000_000)) }
     assert eve.text("GET", "/api/me", "", "", "email") == ""
     // Logging out needs the page's own token, so no other site can do it.
     let csrf = ada.csrf.clone()

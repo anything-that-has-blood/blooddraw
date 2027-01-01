@@ -52,10 +52,13 @@ export function buildLive(app) {
   /// A file of one's own that the command-line tool shows, where nobody needs to ask.
   const own = new URLSearchParams(location.search).has("own");
   function call(text) { name = text.trim().slice(0, 40).trim(); store.choices.write("me", name); introduce(); app.wake(); say(); }
+  /// Whoever logs out is a guest again, also for the others.
+  function forgetName() { name = null; store.choices.write("me", null); }
   /// One's own name, beside the faces of the others.
   function showMe() {
     const called = name || "Guest", about = `You are ${called}. ${account.isIn() ? "Click to see your usage and account." : "Click to change your name."}`;
-    $("me").hidden = (!now && !account.isIn()) || own;
+    // With accounts it stands for one. Somebody who only looks would take it for a login.
+    $("me").hidden = (account.me.accounts ? !account.isIn() : !now) || own;
     $("login-bar").hidden = now?.state !== "login";
     $("me").title = about; $("me").setAttribute("aria-label", about);
     $("me").querySelector(".face").textContent = [...called][0].toUpperCase();
@@ -619,5 +622,5 @@ export function buildLive(app) {
 
   /// What to say about it next to the name.
   const state = () => (!now ? "" : now.ready ? (now.edit ? "Shared" : "View only") : now.tries ? "Offline" : "Connecting");
-  return { comments, say, showPeople, pressMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, state };
+  return { comments, say, showPeople, pressMe, join, leave, changed, image, rename, openLink, explain, openDialog, openAgent, unsent, flush, forgetName, state };
 }

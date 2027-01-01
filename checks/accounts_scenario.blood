@@ -86,6 +86,8 @@ priv fn ben(mut a: Page, mut b: Page) needs { Room } fails { Broken } {
     b.state_is("b", "View only")?
     b.has("b sees the board", 1)?
     b.until("b is told how to draw", "document.getElementById('login-bar').checkVisibility()")?
+    let nobody = b.hidden("#me")?
+    b.ok("no face that looks like a login", nobody)
     b.shot("t34_edit_link")?
     b.on_phone("t42_phone_edit_link", "#login-bar")?
     b.press("[data-page=share]")?
@@ -168,8 +170,12 @@ priv fn ending(mut p: Page) needs { Room } fails { Broken } {
     p.run("document.getElementById('share-dialog').close()")?
     p.press("#me")?
     p.opens("usage-dialog")?
+    // A name that somebody chose stays on the device until then.
+    p.run("localStorage.setItem('scrawl:me','\"Ada\"')")?
     p.press("#usage-logout")?
     p.until("logged out", "$READY&&document.body.matches('.accounts:not(.logged-in)')&&document.getElementById('me').hidden")?
+    let forgotten = p.get<bool>("!Object.values(localStorage).some(v=>v.includes('Ada'))")?
+    p.ok("the name is forgotten", forgotten)
     // Where agents send somebody who has no token.
     p.run("location.assign('/#usage')")?
     p.opens("usage-dialog")?

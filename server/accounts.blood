@@ -195,7 +195,7 @@ priv fn Logins.wait_for(l: Logins, req: bl.Req) -> bl.Resp needs { std.sys.Clock
     }
     if done is .Some(resp) { return resp.clone() }
     if begin { let _ = l.jobs.try_send(LoginJob { key, req: req.clone() }) }
-    bl.Resp.html(200, WAITING.clone()).with_header("refresh", "1").with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer").with_header("content-security-policy", POLICY)
+    bl.Resp.html(200, WAITING.clone()).with_header("cache-control", "no-store").with_header("referrer-policy", "no-referrer").with_header("content-security-policy", POLICY)
 }
 
 /// Asks Google for one login after the other, until the server stops.
@@ -224,7 +224,25 @@ priv fn told(req: bl.Req, resp: bl.Resp) -> bl.Resp {
     back
 }
 
-const WAITING: str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>Logging in</title><style>:root{color-scheme:light dark}body{display:flex;align-items:center;justify-content:center;gap:10px;height:90vh;margin:0;font:16px/1.4 system-ui,sans-serif}i{width:16px;height:16px;border:2px solid;border-right-color:transparent;border-radius:50%;animation:t .8s linear infinite}@keyframes t{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){i{animation-duration:4s}}</style><i></i><span role=\"status\">Logging in</span></html>"
+/// Our mark, which is drawn again and again. `web/login.js` asks for the answer.
+const WAITING: str = r##"<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Logging in</title>
+<noscript><meta http-equiv="refresh" content="1"></noscript>
+<link rel="icon" href="/icon.svg"><link rel="preload" href="/fonts/plain-bold.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/login.js"></script>
+<style>
+@font-face{font-family:Nunito;font-weight:700;src:url(/fonts/plain-bold.woff2) format("woff2")}
+:root{color-scheme:light;background:#fff;color:#1a1918}
+:root.dark{color-scheme:dark;background:#141211;color:#f1f0ef}
+@media(prefers-color-scheme:dark){:root:not(.light){color-scheme:dark;background:#141211;color:#f1f0ef}}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font:700 16px/1.4 Nunito,system-ui,sans-serif}
+svg{width:64px;height:64px}
+path{stroke-dasharray:100 120;animation:draw 1.8s cubic-bezier(.45,0,.35,1) infinite}
+@keyframes draw{0%{stroke-dashoffset:101}55%,70%{stroke-dashoffset:0}100%{stroke-dashoffset:-101}}
+@keyframes breathe{50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){path{animation:breathe 2.4s ease-in-out infinite}}
+</style>
+<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#b8122c"/><path pathLength="100" d="M10 45C15 27 23 14 28 17c5 3-9 27-3 29 6 1 12-24 18-21 5 2-7 20-2 21 4 1 9-5 13-12" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<span role="status">Logging in</span></html>"##
 
 // ── Agents ──
 
