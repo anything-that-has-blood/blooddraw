@@ -47,8 +47,6 @@ priv struct Visitor {
     remarks: Pail = Pail { left: 120.0, most: 120.0, per_second: 0.2 }
     /// What all agents of one account do together.
     calls: Pail = Pail { left: 120.0, most: 120.0, per_second: 1.0 }
-    /// How many addresses they put on the waitlist.
-    waits: Pail = Pail { left: 10.0, most: 10.0, per_second: 0.01 }
     bytes: Pail = Pail { left: 80_000_000.0, most: 80_000_000.0, per_second: 500_000.0 }
     own: Pail = Pail { left: OWN_BYTES, most: OWN_BYTES, per_second: OWN_FILL }
     passed: Pail = Pail { left: OWN_PASSED, most: OWN_PASSED, per_second: PASSED_FILL }
@@ -74,8 +72,6 @@ pub service Gate {
     fn may_remark(who: str) -> bool
     /// Whether the agents of this account may use a tool now.
     fn may_call(user: str) -> bool
-    /// Whether this visitor may put an address on the waitlist now.
-    fn may_wait(who: str) -> bool
     /// Whether this visitor may tell others something now: what they draw, or where they point.
     fn may_show(who: str) -> bool
     /// Notes what was sent to a visitor, and how long the server worked on it. That counts as more requests, because
@@ -102,7 +98,6 @@ pub layer Gate.Disk(move dir: str): Gate needs { std.sys.Fs, std.sys.Clock, std.
     fn may_ask(who: str) -> bool { book.with() { mut b => b.take(who, 1.0, 0.0) } }
     fn may_create(who: str) -> bool { book.with() { mut b => b.begin(who) } }
     fn may_remark(who: str) -> bool { book.with() { mut b => b.remark(who) } }
-    fn may_wait(who: str) -> bool { book.with() { mut b => b.hope(who) } }
     fn may_call(user: str) -> bool { book.with() { mut b => b.call("account $user") } }
     fn may_stir(what: str, board: str) -> bool { book.with() { mut b => b.stir("$what $board") } }
     fn may_show(who: str) -> bool { book.with() { mut b => b.show(who) } }
@@ -121,7 +116,6 @@ pub layer Gate.Open: Gate {
     fn may_remark(_who: str) -> bool { true }
     fn may_show(_who: str) -> bool { true }
     fn may_call(_user: str) -> bool { true }
-    fn may_wait(_who: str) -> bool { true }
     fn may_stir(_what: str, _board: str) -> bool { true }
     fn sent(_who: str, _bytes: u64, _ns: u64) {}
     fn passed_on(_who: str, _bytes: u64) {}
@@ -196,14 +190,6 @@ priv fn Book.remark(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
     // It goes to everybody on the board, so what may be passed on in a day counts as well.
     let good = v.remarks.left >= 1.0 && v.passed.left > 0.0
     if good { v.remarks.left -= 1.0 }
-    b.put(who, move v)
-    good
-}
-
-priv fn Book.hope(mut b: Book, who: str) -> bool needs { std.sys.Clock } {
-    let v = b.visitor(who)
-    let good = v.waits.left >= 1.0
-    if good { v.waits.left -= 1.0 }
     b.put(who, move v)
     good
 }

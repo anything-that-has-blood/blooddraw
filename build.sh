@@ -8,7 +8,7 @@ blood build blooddraw --release --target wasm32-unknown-unknown --emit cdylib -o
 cp -R web/* site/
 # Names each build in its links, so that a browser never mixes files from two of them.
 id=$(find site -type f | sort | xargs cat | shasum -a 256 | cut -c1-10)
-for file in site/*.js site/*.html; do
+for file in site/*.js site/index.html; do
   sed -E "s/([a-z-]+\.(wasm|js|css|svg))\"/\1?v=$id\"/g; s/BUILD_ID/$id/g" "$file" > site/new && mv site/new "$file"
 done
 # Packed copies for the server to send. Any other web server can leave them alone.

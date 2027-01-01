@@ -79,11 +79,6 @@ priv fn play(which: str) needs { std.sys.Host, std.tasks.Tasks } fails { sql.Err
             // Ben had an account before the door was closed.
             let had = if which == "after" { play_with(shared, config, server.Door {}, "before", "")? } else { "" }
             let _ = play_with(shared, config, if which == "after" { server.Door.of(.Some(" Ada@example.com, ")) } else { server.Door {} }, which, had)?
-            if which == "after" {
-                let list = provide { bl.db.FromShared(shared) } { server.waitlist()? }
-                let lines = list.split("\n")
-                assert lines.len() == 3 && lines[0].ends_with(",cleo@example.com") && lines[0].len() == 27 && lines[1].ends_with(",dan@example.com")
-            }
         }
     }
 }
@@ -127,28 +122,18 @@ priv fn before() -> str needs { Trial } {
     "$token\n$line"
 }
 
-priv fn hope(email: str) -> bl.Resp needs { Trial } {
-    let b = browser()
-    b.send("POST", "/api/waitlist", "", "{\"email\":${std.json.encode(email)}}")
-}
-
-priv fn after(had: str) needs { Trial, server.Accounts } {
-    let guest = browser()
-    // The others can wait for an invitation. Nobody learns who is on the list.
-    assert bl.Web.respond(bl.Req.get("/waitlist").with_header("host", "localhost:8080")).status != 303
-    assert hope(" Cleo@Example.com ").status == 204 && hope("cleo@example.com").status == 204 && hope("dan@example.com").status == 204
-    for bad in ["", "cleo", "a@b", "a b@example.com", "a,b@example.com", "<a>@example.com", "a@example..com", "a@b@example.com", "a\n@example.com"] { assert hope(bad).status == 422 }
-    assert guest.send("GET", "/api/waitlist", "", "").status == 405
+priv fn after(had: str) needs { Trial } {
     // Whoever was logged in is not any more, and their agents are refused.
     let parts = had.split("\n")
     assert parts[0].starts_with("bl_") && parts[1].contains("bl_auth")
     let me = bl.Web.respond(bl.Req.get("/api/me").with_header("host", "localhost:8080").with_header("cookie", parts[1])).body
     assert !me.contains("ben@example.com") && me.contains("\"open\":false")
     assert use_tool(parts[0], "", "create_board", "{}").contains("not valid any more")
+    let guest = browser()
     assert guest.send("GET", "/api/me", "", "").body.contains("\"open\":false")
     // Ben has an account already, and is not let in any more.
     let no = guest.come_back("Ben")
-    assert no.status == 303 && (no.header("location") ?? "") == "/waitlist?from=google"
+    assert no.status == 303 && (no.header("location") ?? "") == "/?login=closed"
     assert guest.text("GET", "/api/me", "", "", "email") == "" && guest.send("POST", "/api/boards", "", "{\"name\":\"Plan\"}").status == 401
     let ada = browser()
     ada.log_in("Ada")
@@ -156,8 +141,6 @@ priv fn after(had: str) needs { Trial, server.Accounts } {
 }
 
 priv fn login() needs { Trial } {
-    // Everybody can have an account here, so there is no waitlist.
-    assert hope("cleo@example.com").status == 404 && (bl.Web.respond(bl.Req.get("/waitlist").with_header("host", "localhost:8080")).header("location") ?? "") == "/"
     let ada = browser()
     assert ada.send("GET", "/api/me", "", "").body.contains("\"accounts\":true") && ada.text("GET", "/api/me", "", "", "email") == ""
     let no = ada.come_back("cancel")
