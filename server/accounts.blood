@@ -12,13 +12,17 @@ pub const AGENT_NS: u64 = 900_000_000_000
 /// How long a login may take to be fetched by the browser that began it.
 priv const LOGIN_NS: u64 = 120_000_000_000
 priv const MOST_LOGINS: u64 = 100
+/// How many of them one visitor may have. Without this, anybody could take all places and nobody else could log in.
+priv const MOST_OWN_LOGINS: u64 = 10
 /// The name of the scope of the tokens for agents, and how long one is good: as long as it can be.
 const SCOPE: str = "agents"
 const TOKEN_DAYS: i64 = 3650
 
 const TABLES: str = "CREATE TABLE boards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES bl_auth_users (id), since_s BIGINT NOT NULL); CREATE INDEX boards_user ON boards (user_id)"
 
-pub fn tables() -> bl.db.Migrations { bl.db.Migrations { owner: "blooddraw", list: [bl.db.Migration { version: 1, name: "boards", up: .Both(TABLES.clone()) }] } }
+const KEYS: str = "CREATE TABLE device_keys (id TEXT PRIMARY KEY REFERENCES bl_auth_users (id), key TEXT NOT NULL)"
+
+pub fn tables() -> bl.db.Migrations { bl.db.Migrations { owner: "blooddraw", list: [bl.db.Migration { version: 1, name: "boards", up: .Both(TABLES.clone()) }, bl.db.Migration { version: 2, name: "device keys", up: .Both(KEYS.clone()) }] } }
 
 @derive(bl.orm.Model)
 @bl.orm.Model(table: "boards")
@@ -26,6 +30,14 @@ priv struct Owned {
     @bl.orm.Model(key: true) id: str
     user_id: str
     since_s: i64
+}
+
+/// What locks the shared boards of an account on a device where it logged out. See `web/lock.js`.
+@derive(bl.orm.Model)
+@bl.orm.Model(table: "device_keys")
+priv struct DeviceKey {
+    @bl.orm.Model(key: true) id: str
+    key: str
 }
 
 /// Someone who is logged in, or whose agent this is.
@@ -52,6 +64,8 @@ pub service Accounts {
     fn own(board: str, user: str) fails { bl.Fail }
     fn disown(board: str) fails { bl.Fail }
     fn boards_of(user: str) -> Vec<str> from {} fails { bl.Fail }
+    /// The key for what this account leaves on a device. It is always the same one.
+    fn device_key(user: str) -> str from {} fails { bl.Fail }
     fn delete(user: str) fails { bl.Fail }
 }
 
@@ -67,6 +81,7 @@ pub layer Accounts.Off: Accounts {
     fn own(_board: str, _user: str) fails { bl.Fail } {}
     fn disown(_board: str) fails { bl.Fail } {}
     fn boards_of(_user: str) -> Vec<str> fails { bl.Fail } { [] }
+    fn device_key(_user: str) -> str fails { bl.Fail } { fail .NotFound }
     fn delete(_user: str) fails { bl.Fail } {}
 }
 
@@ -150,8 +165,19 @@ pub layer Accounts.Live(shared: bl.db.Shared, config: bl.auth.Config, logins: Lo
         }
     }
 
+    fn device_key(user: str) -> str fails { bl.Fail } {
+        provide { bl.db.FromShared(shared) } {
+            let row = bl.orm.from<DeviceKey>().filter(DeviceKey.c().id.is(user)).first() catch { e => fail broken(e) }
+            if row is .Some(k) { return k.key.clone() }
+            let key = std.text.to_hex(std.sys.Random.bytes(32) ?? fail .Internal)
+            let _ = bl.orm.insert(DeviceKey { id: user.clone(), key: key.clone() }) catch { e => fail broken(e) }
+            key
+        }
+    }
+
     fn delete(user: str) fails { bl.Fail } {
         provide { bl.db.FromShared(shared) } {
+            let _ = bl.orm.delete<DeviceKey>().filter(DeviceKey.c().id.is(user)).run() catch { e => fail broken(e) }
             let _ = bl.orm.delete<Owned>().filter(Owned.c().user_id.is(user)).run() catch { e => fail broken(e) }
             bl.auth.delete_user(user)?
         }
@@ -162,7 +188,7 @@ priv fn member_of(u: bl.auth.User) -> Member { Member { id: u.id.clone(), name: 
 
 // ── Logging in ──
 
-priv struct Login { since: u64, done: Option<bl.Resp> }
+priv struct Login { since: u64, who: str, done: Option<bl.Resp> }
 
 priv struct LoginJob { key: str, req: bl.Req }
 
@@ -179,6 +205,7 @@ pub fn Logins.new() -> Logins { Logins { all: std.sync.Mutex.new(Map.new<str, Lo
 priv fn Logins.wait_for(l: Logins, req: bl.Req) -> bl.Resp needs { std.sys.Clock } {
     // Only the browser that began has the cookie, and so the key.
     let key = std.enc.hex_str(std.crypto.sha256("${req.header("cookie") ?? ""}\n${req.raw_query}"))
+    let who = visitor_of(req)
     let now = std.sys.Clock.now()
     let (done, begin): (Option<bl.Resp>, bool) = l.all.with() { mut all =>
         for old in all.keys() {
@@ -189,8 +216,11 @@ priv fn Logins.wait_for(l: Logins, req: bl.Req) -> bl.Resp needs { std.sys.Clock
             all.insert(key.clone(), move one)
             return (.None, false)
         }
+        let own: u64 = 0
+        for k in all.keys() { if all.get_view(k) is .Some(one) { if one.who == who { own += 1 } } }
+        if own >= MOST_OWN_LOGINS { return (.Some(bl.Fail.TooManyRequests.to_resp()), false) }
         if all.len() >= MOST_LOGINS { return (.Some(bl.Fail.ServiceUnavailable.to_resp()), false) }
-        all.insert(key.clone(), Login { since: now, done: .None })
+        all.insert(key.clone(), Login { since: now, who: who.clone(), done: .None })
         (.None, true)
     }
     if done is .Some(resp) { return resp.clone() }
@@ -203,7 +233,7 @@ pub fn Logins.work(l: Logins, config: bl.auth.Config) needs { Desk, sql.Db } {
     loop {
         let job = l.jobs.recv() ?? return
         let resp = provide { bl.auth.SignUp.Anyone, bl.auth.Live(config) } { bl.auth.routes(job.req) { _ => bl.Fail.NotFound.to_resp() } }
-        l.all.with() { mut all => if all.remove(job.key) is .Some(one) { all.insert(job.key.clone(), Login { since: one.since, done: .Some(told(job.req, resp)) }) } }
+        l.all.with() { mut all => if all.remove(job.key) is .Some(one) { all.insert(job.key.clone(), Login { since: one.since, who: one.who.clone(), done: .Some(told(job.req, resp)) }) } }
     }
 }
 

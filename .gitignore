@@ -7,3 +7,5 @@ checks/out/
 *.pem
 *.key
 data/
+client_secret*.json
+accounts.db*

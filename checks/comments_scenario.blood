@@ -27,8 +27,10 @@ pub fn comments(mut p: Page) needs { Room } fails { Broken } {
 }
 
 /// Where the pin with this number points, in the window.
-priv fn Page.pin(mut p: Page, n: u64) -> (f64, f64) needs { Web } fails { Broken } {
+priv fn Page.pin(mut p: Page, n: u64) -> (f64, f64) needs { Web, std.sys.Stdio } fails { Broken } {
     p.calm()?
+    // The news of it comes from the server.
+    p.until("pin $n is there", "!!document.querySelector('#pins .pin[data-thread=\"$n\"]')")?
     let at = p.get<Vec<f64>>("(e=>{const r=e.getBoundingClientRect();return [r.left,r.bottom,r.width]})(document.querySelector('#pins .pin[data-thread=\"$n\"]'))")?
     (at[0], at[1])
 }

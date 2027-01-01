@@ -11,3 +11,5 @@ fly.toml
 *.key
 .github
 data/
+client_secret*.json
+accounts.db*

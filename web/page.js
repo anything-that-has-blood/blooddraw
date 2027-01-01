@@ -390,6 +390,13 @@ async function start(tool) {
   /// Keeps what is on a board now as a drawing of its own, before it is replaced by what the server has.
   app.keepCopy = (c, text) => store.put("drawings", { id: store.newId(), name: `${c.name} (not sent)`, time: Date.now(), text, picture: c.picture ?? "" }).catch(() => {});
   line?.addEventListener("message", async (e) => {
+    // Somebody logged out in another window.
+    if (e.data.out) {
+      if (!closeBoard()) return app.account.load();
+      history.replaceState(null, "", "/");
+      // Not before the boards are gone from the list.
+      return setTimeout(() => location.reload(), 1000);
+    }
     listSoon();
     // The same drawing was changed in another window.
     if (app.current.secret || e.data.id !== app.current.id || e.data.time <= (app.current.time ?? 0) || pressed || !words.hidden) return;
@@ -530,6 +537,32 @@ async function start(tool) {
     app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.current = { id: null, name: NEW_NAME };
     const next = listOf(await store.list("drawings")).latest;
     travelling = true; await show(next ? await store.get("drawings", next) : empty()); travelling = false;
+  }
+  /// The shared boards on this device, for when somebody logs out and in again.
+  app.boards = {
+    async all() { return (await store.list("drawings").catch(() => [])).filter((d) => d.secret); },
+    /// One that was opened again in the meantime is there already.
+    async add(drawings) {
+      const here = new Set((await app.boards.all()).map((d) => d.secret));
+      for (const d of drawings) {
+        if (!here.has(d.secret)) await store.put("drawings", d);
+        else if (d.unsent) await app.keepCopy(d, d.text);
+      }
+    },
+    async drop() {
+      line?.postMessage({ out: true });
+      closeBoard();
+      // The other windows close theirs, and do not keep them once more.
+      await keeping; await new Promise((done) => setTimeout(done, 150));
+      for (const d of await app.boards.all()) await store.remove("drawings", d.id);
+      store.choices.write("last", null);
+    },
+  };
+  /// Nothing of an open board is kept from now on. The page loads again after this.
+  function closeBoard() {
+    if (!app.current.secret) return false;
+    app.live.leave(); tool.kept(); clearTimeout(keepTimer); keepTimer = 0; app.renamed = unkept = false; app.busy = true;
+    return true;
   }
   /// Puts a drawing away. After a while it is deleted.
   async function archive(d) {

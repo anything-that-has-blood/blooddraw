@@ -22,6 +22,9 @@ pub fn accounts(mut p: Page) needs { Room } fails { Broken } {
     ending(mut p)?
 }
 
+/// All shared boards that this device knows, and what is locked.
+const BOARDS: str = "new Promise(d=>{indexedDB.open('scrawl').onsuccess=e=>{const b=e.target.result,q=b.transaction('drawings').objectStore('drawings').getAll();q.onsuccess=()=>{b.close();d(q.result.filter(x=>x.secret))}}})"
+const LOCKED: str = "new Promise(d=>{indexedDB.open('blooddraw-locked').onsuccess=e=>{const b=e.target.result,q=b.transaction('boards').objectStore('boards').getAll();q.onsuccess=()=>{b.close();d(q.result)}}})"
 const READY: str = "document.documentElement.dataset.ready==='true'"
 
 priv fn Page.opens(mut p: Page, id: str) needs { Web, std.sys.Stdio } fails { Broken } { p.until("$id opens", "document.getElementById('$id').open")? }
@@ -172,10 +175,30 @@ priv fn ending(mut p: Page) needs { Room } fails { Broken } {
     p.opens("usage-dialog")?
     // A name that somebody chose stays on the device until then.
     p.run("localStorage.setItem('scrawl:me','\"Ada\"')")?
+    // Another window has a board open. It must not keep it once more.
+    let until = std.sys.Clock.now() + PATIENCE * 1_000_000
+    let board = p.get<str>("$BOARDS.then(a=>location.origin+'/b/'+a[0].secret)")?
+    let other = p.chrome.new_page(board, until)?
+    let open = there_until(p.chrome, other, until, "$READY&&location.pathname.startsWith('/b/')&&document.body.matches('.logged-in')")?
+    p.ok("a second window has a board open", open)
+    let _ = p.cmd("Page.bringToFront", "{}")?
+    let had = p.get<u64>("$BOARDS.then(a=>a.length)")?
+    p.ok("shared boards are on the device", had > 0)
     p.press("#usage-logout")?
     p.until("logged out", "$READY&&document.body.matches('.accounts:not(.logged-in)')&&document.getElementById('me').hidden")?
     let forgotten = p.get<bool>("!Object.values(localStorage).some(v=>v.includes('Ada'))")?
     p.ok("the name is forgotten", forgotten)
+    p.until("no shared board is left on the device", "$BOARDS.then(a=>a.length===0)")?
+    let closed = p.get<bool>("location.pathname==='/'&&document.getElementById('note').textContent.includes('when you log in again')")?
+    p.ok("no board is open, and it says what happens to them", closed)
+    let gone = there_until(p.chrome, other, std.sys.Clock.now() + PATIENCE * 1_000_000, "$READY&&location.pathname==='/'&&!document.body.matches('.logged-in')")?
+    p.ok("the second window closed its board", gone)
+    let _ = p.chrome.tell("Target.closeTarget", "{\"targetId\":\"$other\"}", std.sys.Clock.now() + PATIENCE * 1_000_000)?
+    p.until("and did not keep it", "$BOARDS.then(a=>a.length===0)")?
+    // Only locked, and nothing in there can be read.
+    let locked = p.get<str>("$LOCKED.then(a=>a.length+' '+a.every(o=>Object.keys(o).sort().join()==='data,id,iv,owner'&&!new TextDecoder().decode(o.data).includes('secret')))")?
+    p.ok("they are locked", locked == "1 true")
+    p.shot("t45_logged_out")?
     // Where agents send somebody who has no token.
     p.run("location.assign('/#usage')")?
     p.opens("usage-dialog")?
@@ -185,6 +208,8 @@ priv fn ending(mut p: Page) needs { Room } fails { Broken } {
     p.shot("t41_usage_logged_out")?
     p.through_google("#login-google", "Ada")?
     p.opens("usage-dialog")?
+    p.until("the boards are back after the login", "$BOARDS.then(a=>a.length===$had)")?
+    p.until("nothing stays locked", "$LOCKED.then(a=>a.length===0)")?
     p.press("#usage-delete")?
     p.opens("question")?
     p.press("#question-yes")?

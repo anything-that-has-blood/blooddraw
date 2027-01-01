@@ -1,10 +1,13 @@
 // The account: logging in with Google, what of it is used, and the token for agents. A server without accounts says so, and
 // then nothing of this is shown.
+import { any, forget, lock, unlock } from "./lock.js";
 import { el, icon } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 /// Where somebody was before they went to Google. It stays in this tab, because the address of a board is a secret.
 const BACK = "blooddraw:back";
+/// Says after the page loaded again that somebody logged out, and boards were put away.
+const OUT = "blooddraw:out";
 const WRONG = { cancelled: "Login was cancelled. Try again.", expired: "The login took too long. Try again.", failed: "Google did not answer as expected. Try again." };
 
 /// Call this first: it puts the address back to where somebody was before they logged in.
@@ -54,7 +57,29 @@ export function buildAccount(app, { refusal, back }) {
   const isIn = () => !!me.email;
   async function load() {
     try { me = await (await ask("GET", "/api/me")).json(); } catch { /* It stays as it was. Each thing that needs it says so. */ }
+    await bringBack();
     show();
+  }
+  const deviceKey = async () => (await (await ask("POST", "/api/me/key")).json()).key;
+  /// The boards that this account had here when it logged out.
+  async function bringBack() {
+    if (!isIn()) return;
+    try {
+      if (!await any()) return;
+      for (const { id, drawings } of await unlock(await deviceKey())) { await app.boards.add(drawings); await forget(id); }
+    } catch { /* They stay locked, and the next time is soon. */ }
+  }
+  /// Locks the shared boards before the login ends, because the key is only there until then. Gives up when they cannot be.
+  async function logOut() {
+    const boards = await app.boards.all();
+    const locked = boards.length ? await lock(await deviceKey(), boards).catch(() => { throw { why: "Your shared drawings could not be put away on this device, so you are still logged in. Try again." }; }) : null;
+    try { await ask("POST", "/auth/logout"); } catch (e) { if (locked) await forget(locked); throw e; }
+    app.live.forgetName();
+    await app.boards.drop();
+    try { if (locked) sessionStorage.setItem(OUT, "1"); } catch { /* Then nothing is said. */ }
+    // The address may be the link of a board.
+    history.replaceState(null, "", "/");
+    location.reload();
   }
   function show() {
     document.body.classList.toggle("accounts", me.accounts);
@@ -132,9 +157,7 @@ export function buildAccount(app, { refusal, back }) {
 
   working($("usage-logout"), "Logging out", async () => {
     await app.live.flush(); await app.keepNow();
-    await ask("POST", "/auth/logout");
-    app.live.forgetName();
-    location.reload();
+    await logOut();
     return "stay";
   }, say("usage-wrong"));
   working($("usage-delete"), "Deleting", async () => {
@@ -177,6 +200,7 @@ export function buildAccount(app, { refusal, back }) {
     /// Opens the dialog in which somebody logged in, or says there why they did not.
     resume() {
       const { dialog, wrong } = back;
+      try { if (sessionStorage.getItem(OUT)) { sessionStorage.removeItem(OUT); ui.note("You are logged out. Your shared drawings are back on this device when you log in again.", 10000); } } catch { /* Storage is switched off. */ }
       if (wrong && dialog === undefined) return ui.note(wrong, 8000);
       if (wrong) wrongs[dialog ?? ""].textContent = wrong;
       ({ share: app.live.openDialog, agent: app.live.openAgent, usage: openUsage })[dialog]?.();

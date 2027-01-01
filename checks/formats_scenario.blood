@@ -34,7 +34,7 @@ priv fn there(chrome: Chrome, id: str, until: u64, code: str) -> str needs { Web
 }
 
 /// Whether JavaScript comes to say true there.
-priv fn there_until(chrome: Chrome, id: str, until: u64, code: str) -> bool needs { Web } fails { Broken } {
+fn there_until(chrome: Chrome, id: str, until: u64, code: str) -> bool needs { Web } fails { Broken } {
     let end = std.sys.Clock.now() + PATIENCE * 1_000_000
     while std.sys.Clock.now() < end {
         if (there(chrome, id, until, code) ?? "") == "true" { return true }

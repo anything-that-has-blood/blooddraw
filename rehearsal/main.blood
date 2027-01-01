@@ -27,6 +27,7 @@ pub layer Rehearsed: server.Accounts needs { server.Accounts } {
     fn own(board: str, user: str) fails { bl.Fail } { server.Accounts.own(board, user)? }
     fn disown(board: str) fails { bl.Fail } { server.Accounts.disown(board)? }
     fn boards_of(user: str) -> Vec<str> fails { bl.Fail } { server.Accounts.boards_of(user)? }
+    fn device_key(user: str) -> str fails { bl.Fail } { server.Accounts.device_key(user)? }
     fn delete(user: str) fails { bl.Fail } { server.Accounts.delete(user)? }
 }
 

@@ -131,6 +131,9 @@ priv struct MineAll { boards: Vec<Mine> }
 @derive(std.Json)
 priv struct TokenText { token: str }
 
+@derive(std.Json)
+priv struct KeyText { key: str }
+
 /// What somebody does with their account.
 priv fn answer_me(req: bl.Req, caller: Caller) -> bl.Resp needs { House } fails { bl.Fail } {
     let me = caller.member ?? return if req.path == "/api/me" && req.method == "GET" { bl.Resp.json(200, Me { accounts: Accounts.on() }) } else { log_in_first("see your account") }
@@ -161,6 +164,7 @@ priv fn answer_me(req: bl.Req, caller: Caller) -> bl.Resp needs { House } fails 
             Agents.forget(me.id)
             bl.Resp.json(201, TokenText { token })
         }
+        ("POST", "/api/me/key") => bl.Resp.json(200, KeyText { key: Accounts.device_key(me.id)? })
         ("DELETE", "/api/me") => {
             for id in boards_of(me.id)? { Boards.remove(Boards.of(id)?)? }
             Accounts.delete(me.id)?

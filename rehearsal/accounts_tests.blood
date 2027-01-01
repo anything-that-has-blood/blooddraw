@@ -121,6 +121,18 @@ priv fn login() needs { Trial } {
     assert wait.status == 200 && wait.body.contains("Logging in") && wait.body.contains("<script src=\"/login.js\">")
     for _ in 0..40 { if eve.send("GET", address, "", "").status != 200 { break }; std.sys.Clock.sleep(std.time.nanos(50_000_000)) }
     assert eve.text("GET", "/api/me", "", "", "email") == ""
+    // The key for what stays on a device is only for the account, and stays the same.
+    assert ada.send("GET", "/api/me/key", "", "").status == 404 && eve.send("POST", "/api/me/key", "", "{}").status == 401
+    let key = ada.text("POST", "/api/me/key", "", "{}", "key")
+    assert key.len() == 64 && ada.text("POST", "/api/me/key", "", "{}", "key") == key
+    ben.log_in("Ben")
+    assert ben.text("POST", "/api/me/key", "", "{}", "key") != key
+    // One visitor cannot take the places of all others who log in.
+    let last: u16 = 0
+    for n in 0..11 { last = bl.Web.respond(bl.Req.get("/auth/google/callback?state=x&code=$n").with_header("host", "localhost:8080").with_header("fly-client-ip", "1.2.3.4")).status }
+    assert last == 429
+    let other = browser()
+    other.log_in("Ada")
     // Logging out needs the page's own token, so no other site can do it.
     let csrf = ada.csrf.clone()
     ada.csrf = "no"
